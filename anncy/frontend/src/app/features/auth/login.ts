@@ -1,7 +1,7 @@
-import { Component, inject } from '@angular/core';
+import { Component, inject, signal } from '@angular/core';
 import { Router } from '@angular/router';
 import { FormControl, FormGroup, ReactiveFormsModule, Validators } from '@angular/forms';
-import { firstValueFrom } from 'rxjs';
+import { firstValueFrom, timeout } from 'rxjs';
 import { I18n } from '../../core/i18n.service';
 import { Api } from '../../core/api.service';
 import { AuthService } from '../../core/auth.service';
@@ -18,41 +18,58 @@ export class Login {
     password: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
   });
   showPassword = false;
-  busy = false;
-  error = '';
+  readonly busy = signal(false);
+  readonly error = signal('');
   demo = environment.demo;
 
   async demoSignIn(): Promise<void> {
-    this.busy = true;
-    try { await this.auth.signIn('', ''); this.auth.setProfile(await firstValueFrom(this.api.me())); await this.router.navigateByUrl('/'); }
-    catch { this.error = this.i.text('Start the local demonstration API first.','شغّل خادم العرض المحلي أولاً.'); }
-    finally { this.busy = false; }
+    if (this.busy()) return;
+    this.error.set('');
+    this.busy.set(true);
+    try {
+      await this.auth.signIn('', '');
+      this.auth.setProfile(await firstValueFrom(this.api.me().pipe(timeout(20000))));
+      await this.router.navigateByUrl('/');
+    } catch {
+      this.error.set(this.i.text('Start the local demonstration API first.','شغّل خادم العرض المحلي أولاً.'));
+    } finally {
+      this.busy.set(false);
+    }
   }
 
   async go(): Promise<void> {
-    if (this.form.invalid || this.busy) {
+    if (this.busy()) return;
+    this.error.set('');
+    const emailControl = this.form.controls.email;
+    emailControl.setValue(emailControl.value.trim());
+    if (this.form.invalid) {
       this.form.markAllAsTouched();
       return;
     }
-    this.busy = true;
-    this.error = '';
+    this.busy.set(true);
     let authenticated = false;
     try {
       const { email, password } = this.form.getRawValue();
       await this.auth.signIn(email, password);
       authenticated = true;
-      const profile = await firstValueFrom(this.api.me());
+      const profile = await firstValueFrom(this.api.me().pipe(timeout(20000)));
       this.auth.setProfile(profile);
       await this.router.navigateByUrl('/');
     } catch (error: unknown) {
+      const failure = error as { code?: string; error?: { detail?: unknown } } | undefined;
+      const detail = failure?.error?.detail;
+      if (typeof detail === 'string' && detail.trim()) {
+        this.error.set(detail);
+      } else if (failure?.code === 'auth/too-many-requests') {
+        this.error.set(this.i.text('Too many attempts. Please try again later.','محاولات كثيرة. يرجى المحاولة لاحقًا.'));
+      } else if (authenticated || failure?.code === 'auth/network-request-failed') {
+        this.error.set(this.i.text('Could not complete sign-in. Please try again.','تعذّر إكمال تسجيل الدخول. يرجى المحاولة مرة أخرى.'));
+      } else {
+        this.error.set(this.i.text('Unable to sign in. Check your credentials or contact your administrator.','تعذّر تسجيل الدخول. تحقّق من بيانات الدخول أو تواصل مع مسؤول النظام.'));
+      }
       if (authenticated) await this.auth.signOut().catch(() => undefined);
-      const code = (error as { code?: string; error?: { detail?: string } })?.code;
-      const detail = (error as { error?: { detail?: string } })?.error?.detail;
-      this.error = detail || (code === 'auth/too-many-requests'
-        ? 'Too many attempts. Please try again later.'
-        : 'Unable to sign in. Check your credentials or contact your administrator.');
     } finally {
-      this.busy = false;
+      this.busy.set(false);
     }
   }
 }

@@ -8,12 +8,34 @@
     <form class="login login-card" [formGroup]="form" (ngSubmit)="go()" novalidate>
       <div class="login-mobile-brand"><img src="/branding/anncy-logo.jpg" alt="" width="38" height="38"><strong>ANNCY FLOWERS</strong></div>
       <p class="eyebrow">{{i.text('YOUR BUSINESS WORKSPACE','مساحة عملك')}}</p><h1>{{i.text('Welcome back.','مرحباً بعودتك.')}}</h1><p class="login-form-description">{{i.text('Sign in to manage your Anncy Flowers business.','سجّل الدخول لإدارة أعمال أنسي للزهور.')}}</p>
-      @if(error){<div role="alert" class="report-error">{{error}}</div>}
-      @if(demo){<p class="demo-banner">{{i.text('Local demonstration. Sample data only; no cloud account required.','عرض محلي ببيانات تجريبية. لا يتطلب حساباً سحابياً.')}}</p><button class="primary full login-submit" type="button" [disabled]="busy" (click)="demoSignIn()">{{i.text('Open demonstration','فتح العرض التجريبي')}}</button>}
+      @if(error(); as message){<div role="alert" class="report-error">{{message}}</div>}
+      @if(demo){<p class="demo-banner">{{i.text('Local demonstration. Sample data only; no cloud account required.','عرض محلي ببيانات تجريبية. لا يتطلب حساباً سحابياً.')}}</p><button class="primary full login-submit" type="button" [disabled]="busy()" (click)="demoSignIn()">{{i.text('Open demonstration','فتح العرض التجريبي')}}</button>}
       @else{
-        <label for="email">{{i.text('Email address','البريد الإلكتروني')}}<input id="email" type="email" formControlName="email" autocomplete="username" [placeholder]="i.text('you@company.com','you@company.com')" required></label>
-        <label for="password">{{i.t('pass')}}<div class="login-password"><input id="password" [type]="showPassword?'text':'password'" formControlName="password" autocomplete="current-password" [placeholder]="i.text('Enter your password','أدخل كلمة المرور')" required><button type="button" class="password-toggle" (click)="showPassword=!showPassword" [attr.aria-label]="showPassword?i.text('Hide password','إخفاء كلمة المرور'):i.text('Show password','إظهار كلمة المرور')" [attr.aria-pressed]="showPassword"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></div></label>
-        <button class="primary full login-submit" [disabled]="busy||form.invalid">{{busy?i.text('Signing in…','جار تسجيل الدخول…'):i.text('Sign in','تسجيل الدخول')}}</button>
+        @let email = form.controls.email;
+        @let emailInvalid = email.touched && email.invalid;
+        @let passwordInvalid = form.controls.password.touched && form.controls.password.invalid;
+        <label for="email">
+          {{i.text('Email address','البريد الإلكتروني')}}
+          <input id="email" type="email" formControlName="email" autocomplete="username" [placeholder]="i.text('you@company.com','you@company.com')"
+            [attr.aria-invalid]="emailInvalid ? 'true' : null" [attr.aria-describedby]="emailInvalid ? 'login-email-error' : null" required>
+        </label>
+        @if (emailInvalid) {
+          <p id="login-email-error" class="login-field-error" role="alert">{{email.hasError('required')
+            ? i.text('Enter your email address.','أدخل بريدك الإلكتروني.')
+            : i.text('Enter a valid email address.','أدخل عنوان بريد إلكتروني صالحًا.')}}</p>
+        }
+        <label for="password">
+          {{i.t('pass')}}
+          <div class="login-password">
+            <input id="password" [type]="showPassword?'text':'password'" formControlName="password" autocomplete="current-password" [placeholder]="i.text('Enter your password','أدخل كلمة المرور')"
+              [attr.aria-invalid]="passwordInvalid ? 'true' : null" [attr.aria-describedby]="passwordInvalid ? 'login-password-error' : null" required>
+            <button type="button" class="password-toggle" (click)="showPassword=!showPassword" [attr.aria-label]="showPassword?i.text('Hide password','إخفاء كلمة المرور'):i.text('Show password','إظهار كلمة المرور')" [attr.aria-pressed]="showPassword"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>
+          </div>
+        </label>
+        @if (passwordInvalid) {
+          <p id="login-password-error" class="login-field-error" role="alert">{{i.text('Enter your password.','أدخل كلمة المرور.')}}</p>
+        }
+        <button class="primary full login-submit" type="submit" [disabled]="busy()">{{busy()?i.text('Signing in…','جار تسجيل الدخول…'):i.text('Sign in','تسجيل الدخول')}}</button>
       }
       <div class="login-form-footer"><span>{{i.text('Anncy Flowers · Team access','أنسي للزهور · دخول الفريق')}}</span><button type="button" class="ghost" (click)="i.toggle()"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c4 5 4 13 0 18-4-5-4-13 0-18Z"/></svg>{{i.t('lang')}}</button></div>
     </form>
