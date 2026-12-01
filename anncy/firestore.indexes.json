@@ -1,0 +1,33 @@
+{
+  "indexes": [
+    {"collectionGroup":"invoices","queryScope":"COLLECTION","fields":[{"fieldPath":"created_at","order":"ASCENDING"},{"fieldPath":"total_fils","order":"ASCENDING"}]},
+    {"collectionGroup":"cancellations","queryScope":"COLLECTION","fields":[{"fieldPath":"created_at","order":"ASCENDING"},{"fieldPath":"total_fils","order":"ASCENDING"}]},
+    {"collectionGroup":"returns","queryScope":"COLLECTION","fields":[{"fieldPath":"at","order":"ASCENDING"},{"fieldPath":"refund_fils","order":"ASCENDING"}]},
+    {"collectionGroup":"inventory_moves","queryScope":"COLLECTION","fields":[{"fieldPath":"warehouse_id","order":"ASCENDING"},{"fieldPath":"product_id","order":"ASCENDING"},{"fieldPath":"at","order":"DESCENDING"}]},
+    {"collectionGroup":"inventory_moves","queryScope":"COLLECTION","fields":[{"fieldPath":"product_id","order":"ASCENDING"},{"fieldPath":"at","order":"DESCENDING"}]},
+    {"collectionGroup":"invoices","queryScope":"COLLECTION","fields":[{"fieldPath":"channel_id","order":"ASCENDING"},{"fieldPath":"created_at","order":"ASCENDING"}]},
+    {"collectionGroup":"invoices","queryScope":"COLLECTION","fields":[{"fieldPath":"branch_id","order":"ASCENDING"},{"fieldPath":"created_at","order":"ASCENDING"}]},
+    {
+      "collectionGroup": "products",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "active", "order": "ASCENDING" },
+        { "fieldPath": "channel_id", "order": "ASCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "products",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "barcode", "order": "ASCENDING" },
+        { "fieldPath": "channel_id", "order": "ASCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": [
+    {"collectionGroup":"invoices","fieldPath":"lines","indexes":[]},
+    {"collectionGroup":"production_batches","fieldPath":"recipe","indexes":[]},
+    {"collectionGroup":"operations","fieldPath":"result","indexes":[]},
+    {"collectionGroup":"audit_logs","fieldPath":"data","indexes":[]}
+  ]
+}

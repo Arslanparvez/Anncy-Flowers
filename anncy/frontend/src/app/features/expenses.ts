@@ -1,0 +1,137 @@
+import { Component, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { firstValueFrom, timeout } from 'rxjs';
+import { Api } from '../core/api.service';
+import { I18n } from '../core/i18n.service';
+import { businessDate, scaled } from '../core/money';
+import { apiError } from '../core/api-error';
+
+interface Vendor { id: string; name: string; }
+interface ExpenseFilters { start: string; end: string; vendor_id: string; category: string; }
+interface ExpenseSummary { total_fils: number; count: number; category_count: number; }
+
+@Component({selector:'app-expenses',imports:[FormsModule],styleUrl:'./expenses.css',templateUrl:'./expenses.html'})
+export class Expenses {
+  readonly api=inject(Api);
+  readonly i=inject(I18n);
+  readonly categories=[['salaries','Salaries','الرواتب'],['rent','Rent','الإيجار'],['transportation','Transportation','النقل'],['internet','Internet','الإنترنت'],['maintenance','Maintenance','الصيانة'],['packaging','Packaging','التغليف'],['flower_purchases','Flower purchases','مشتريات الزهور'],['other','Other','أخرى']];
+  readonly rows=signal<any[]>([]);
+  readonly cursor=signal<string|null>(null);
+  readonly summary=signal<ExpenseSummary|null>(null);
+  readonly loading=signal(false);
+  readonly hasLoaded=signal(false);
+  readonly listError=signal('');
+  readonly error=signal('');
+  readonly message=signal('');
+  readonly busy=signal(false);
+  readonly uploading=signal(false);
+  readonly uncertain=signal(false);
+  readonly vendors=signal<Vendor[]>([]);
+  readonly vendorsLoading=signal(false);
+  readonly vendorError=signal('');
+  readonly addingVendor=signal(false);
+  readonly savingVendor=signal(false);
+  readonly newVendorError=signal('');
+  readonly locked=computed(()=>this.busy()||this.uploading()||this.uncertain()||this.savingVendor());
+  readonly total=computed(()=>this.summary()?.total_fils??0);
+  readonly recordCount=computed(()=>this.summary()?.count??0);
+  readonly categoryCount=computed(()=>this.summary()?.category_count??0);
+  month=businessDate().slice(0,7);
+  start=this.month+'-01';
+  end=businessDate();
+  filterVendor='';
+  filterCategory='';
+  newVendorName='';
+  form=this.blankForm();
+  private applied:ExpenseFilters|null=null;
+  private pending:{body:any;key:string}|null=null;
+
+  constructor(){void this.loadVendors();void this.load();}
+  blankForm(){return {date:businessDate(),category:'other',vendor_id:'',bill_id:'',description:'',amount:'' as string|number,payment_method:'cash',receipt_file_id:''};}
+  category(value:string){const c=this.categories.find(c=>c[0]===value);return c?this.i.text(c[1],c[2]):value;}
+  payment(value:string){return value==='cash'?this.i.text('Cash','نقداً'):value==='cheque'?this.i.text('Cheque','شيك'):this.i.text('Bank transfer','تحويل بنكي');}
+  private selectedFilters():ExpenseFilters {return {start:this.start,end:this.end,vendor_id:this.filterVendor,category:this.filterCategory};}
+  rangeChanged(){const selected=this.selectedFilters();return !!this.applied&&Object.keys(selected).some(key=>selected[key as keyof ExpenseFilters]!==this.applied![key as keyof ExpenseFilters]);}
+
+  selectMonth(value:string){
+    this.month=value;
+    if(!/^\d{4}-\d{2}$/.test(value))return;
+    const [year,month]=value.split('-').map(Number);
+    this.start=value+'-01';
+    this.end=value+'-'+new Date(year,month,0).getDate().toString().padStart(2,'0');
+  }
+
+  async loadVendors(){
+    if(this.vendorsLoading())return;
+    this.vendorsLoading.set(true);this.vendorError.set('');
+    try{this.vendors.set(await firstValueFrom(this.api.get<Vendor[]>('expense-vendors').pipe(timeout(20000))));}
+    catch(error){this.vendorError.set(apiError(error,this.i.text('Could not load vendors. Try again.','تعذر تحميل الموردين. أعد المحاولة.')));}
+    finally{this.vendorsLoading.set(false);}
+  }
+
+  selectVendor(value:string){
+    if(value==='__add_vendor__'){this.addingVendor.set(true);this.newVendorError.set('');return;}
+    this.form.vendor_id=value;this.addingVendor.set(false);
+  }
+
+  async addVendor(){
+    if(this.locked()||!this.newVendorName.trim())return;
+    this.savingVendor.set(true);this.newVendorError.set('');
+    try{
+      const vendor=await firstValueFrom(this.api.post<Vendor>('expense-vendors',{name:this.newVendorName.trim()},crypto.randomUUID()).pipe(timeout(20000)));
+      this.vendors.update(rows=>[...rows.filter(row=>row.id!==vendor.id),vendor].sort((a,b)=>a.name.localeCompare(b.name)));
+      this.form.vendor_id=vendor.id;this.newVendorName='';this.addingVendor.set(false);
+    }catch(error){this.newVendorError.set(apiError(error,this.i.text('Could not save vendor. Try again.','تعذر حفظ المورد. أعد المحاولة.')));}
+    finally{this.savingVendor.set(false);}
+  }
+
+  async load(more=false){
+    if(this.loading())return;
+    const range=more?this.applied:this.selectedFilters();
+    if(!range||(more&&!this.cursor()))return;
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(range.start)||!/^\d{4}-\d{2}-\d{2}$/.test(range.end)||range.end<range.start||Date.parse(range.end)-Date.parse(range.start)>366*86400000){this.listError.set(this.i.text('Choose a valid date range of at most 366 days.','اختر فترة زمنية صحيحة لا تتجاوز ٣٦٦ يوماً.'));return;}
+    this.loading.set(true);this.listError.set('');
+    if(!more){this.rows.set([]);this.cursor.set(null);this.summary.set(null);this.hasLoaded.set(false);}
+    try{
+      const params=new URLSearchParams({start:range.start,end:range.end,limit:'100'});
+      if(range.vendor_id)params.set('vendor_id',range.vendor_id);
+      if(range.category)params.set('category',range.category);
+      if(more&&this.cursor())params.set('after',this.cursor()!);
+      const result=await firstValueFrom(this.api.get<{items:any[];next_cursor:string|null;summary:ExpenseSummary}>(`records/expenses?${params}`).pipe(timeout(20000)));
+      this.rows.set(more?[...this.rows(),...result.items]:result.items);
+      this.cursor.set(result.next_cursor);this.summary.set(result.summary);this.applied={...range};this.hasLoaded.set(true);
+    }catch(error){this.listError.set(apiError(error,this.i.text('Could not load expenses. Try again.','تعذر تحميل المصروفات. أعد المحاولة.')));}
+    finally{this.loading.set(false);}
+  }
+
+  async uploadReceipt(event:Event){
+    if(this.locked())return;
+    const input=event.target as HTMLInputElement;const file=input.files?.[0];if(!file)return;
+    this.uploading.set(true);this.error.set('');this.form.receipt_file_id='';
+    try{this.form.receipt_file_id=await firstValueFrom(this.api.upload(file,'expense_receipt').pipe(timeout(30000)));}
+    catch(error){input.value='';this.error.set(apiError(error,this.i.text('Could not upload the receipt.','تعذر رفع الإيصال.')));}
+    finally{this.uploading.set(false);}
+  }
+
+  async submit(){
+    if(this.busy()||this.uploading()||this.savingVendor()||this.addingVendor())return;
+    this.busy.set(true);this.error.set('');this.message.set('');
+    try{
+      if(!this.pending){
+        const amount=scaled(this.form.amount);
+        if(!amount)throw new Error(this.i.text('Enter an amount greater than zero.','أدخل مبلغاً أكبر من الصفر.'));
+        this.pending={key:crypto.randomUUID(),body:{date:this.form.date,category:this.form.category,vendor_id:this.form.vendor_id||null,bill_id:this.form.bill_id.trim(),description:this.form.description.trim(),amount_fils:amount,payment_method:this.form.payment_method,receipt_file_id:this.form.receipt_file_id||null}};
+      }
+      await firstValueFrom(this.api.post('expenses',this.pending.body,this.pending.key).pipe(timeout(20000)));
+      const saved=this.pending.body;this.pending=null;this.uncertain.set(false);
+      this.form={...this.blankForm(),vendor_id:saved.vendor_id||''};
+      const file=document.querySelector<HTMLInputElement>('[name="expense-receipt"]');if(file)file.value='';
+      if(saved.date<this.start||saved.date>this.end){this.start=saved.date.slice(0,7)+'-01';this.end=saved.date;this.month='';}
+      this.message.set(this.i.text('Expense saved.','تم حفظ المصروف.'));await this.load();
+    }catch(error:any){
+      const definitive=error.status>0&&error.status<500&&error.status!==408&&error.status!==429;
+      if(definitive||!this.pending){this.pending=null;this.uncertain.set(false);}else this.uncertain.set(true);
+      this.error.set(apiError(error,this.i.text('The expense could not be confirmed. Retry the original expense.','تعذر تأكيد المصروف. أعد محاولة المصروف الأصلي.')));
+    }finally{this.busy.set(false);}
+  }
+}

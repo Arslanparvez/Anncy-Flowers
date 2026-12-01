@@ -1,0 +1,197 @@
+"""Company sequences span sales groups; already issued numbers stay immutable."""
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from datetime import datetime, timezone
+import json
+
+import pytest
+from fastapi import HTTPException
+
+from app import core, domain as d
+from app.demo_store import MemoryDB, atomic
+from app.fixtures import seed
+from app.services import ledger as l
+
+ACTOR = {"id": "company-numbering-test", "role": "employee", "active": True, "access_mode": "mvp"}
+
+
+@pytest.fixture
+def db(monkeypatch):
+    database = MemoryDB()
+    seed(database)
+    for module in (core, l):
+        monkeypatch.setattr(module, "get_db", lambda: database)
+    monkeypatch.setattr(l, "atomic", atomic)
+    l.execute("inventory.adjust", d.Adjustment(warehouse_id="main", product_id="joori-bouquet", delta_milli=100000,
+        unit_cost_fils=1300, reason="Fictional stock for company numbering"), ACTOR, "numbering-opening", l.adjustment)
+    return database
+
+
+def request(channel="store", customer="green-leaf", method="cash", **overrides):
+    return d.Sale(**{**dict(channel_id=channel, branch_id=channel+"-demo", customer_id=customer,
+        payment_method=method, items=[d.SaleItem(product_id="joori-bouquet", qty_milli=1000)]), **overrides})
+
+
+def issue(channel="store", customer="green-leaf", method="cash", key="numbering-sale", **overrides):
+    return l.execute("invoice.create", request(channel, customer, method, **overrides), ACTOR, key, l.sale)
+
+
+def test_direct_online_and_wholesale_share_the_selected_company_counter(db):
+    results = [issue(channel, method=method, key=f"company-{n}") for n, (channel, method) in enumerate([
+        ("store", "cash"), ("talabat", "bank_transfer"), ("trolley", "on_account"), ("whatsapp", "cheque")])]
+    assert [row["number"] for row in results] == ["TGL#01", "TGL#02", "TGL#03", "TGL#04"]
+    assert db.data["invoice_counters/customer:green-leaf"]["last_value"] == 4
+    assert "invoice_counters/shared-pos" not in db.data
+    assert [db.data["invoices/"+row["id"]]["group"] for row in results] == ["direct", "online", "wholesale", "direct"]
+    # Payment terms affect receivables, never the invoice number family.
+    assert db.data["customer_account_balances/green-leaf"]["balance_fils"] == 5500
+
+
+def test_two_companies_keep_independent_counters_across_groups(db):
+    db.collection("customers").document("rose-garden").set({
+        "schema_version": 2, "active": True, "name_en": "Rose Garden (fictional)", "prefix": "RG"})
+    db.collection("invoice_prefixes").document("RG").set({"customer_id": "rose-garden"})
+    results = [
+        issue("store", "green-leaf", key="first-green-leaf"),
+        issue("talabat", "rose-garden", key="first-rose-garden"),
+        issue("trolley", "green-leaf", key="second-green-leaf"),
+        issue("whatsapp", "rose-garden", method="on_account", key="second-rose-garden"),
+    ]
+    assert [row["number"] for row in results] == ["TGL#01", "RG#01", "TGL#02", "RG#02"]
+    assert db.data["invoice_counters/customer:green-leaf"]["last_value"] == 2
+    assert db.data["invoice_counters/customer:rose-garden"]["last_value"] == 2
+
+
+def test_walk_ins_share_pos_sequence_independently_from_named_companies(db):
+    walkins = [issue(channel, customer=None, key=f"walk-in-{n}")
+               for n, channel in enumerate(["store", "talabat", "whatsapp", "website"])]
+    assert [row["number"] for row in walkins] == [f"POS-{n:05d}" for n in range(1, 5)]
+    named = issue("store", key="named-after-walk-ins")
+    assert named["number"] == "TGL#01"
+    assert issue("keeta", customer=None, key="walk-in-after-named")["number"] == "POS-00005"
+    assert db.data["invoice_counters/shared-pos"]["last_value"] == 5
+    assert db.data["invoice_counters/customer:green-leaf"]["last_value"] == 1
+
+
+def test_wholesale_still_requires_a_company_without_consuming_a_number(db):
+    before = deepcopy(db.data)
+    with pytest.raises(HTTPException) as error:
+        issue("trolley", customer=None, key="wholesale-no-company")
+    assert error.value.status_code == 422
+    assert db.data == before
+
+
+def test_concurrent_sales_across_groups_have_one_continuous_company_sequence(db):
+    channels = ["store", "talabat", "trolley", "whatsapp", "keeta", "city"]
+    tasks = [(n, channels[n % len(channels)]) for n in range(36)]
+
+    def create(task):
+        n, channel = task
+        return issue(channel, method="on_account" if n % 2 else "cash", key=f"cross-group-{n}")
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(create, tasks * 2))
+    assert len({row["id"] for row in results}) == 36
+    assert {row["number"] for row in results} == {f"TGL#{n:02d}" for n in range(1, 37)}
+    assert db.data["invoice_counters/customer:green-leaf"]["last_value"] == 36
+    assert db.data["inventory_balances/"+l.key("main", "joori-bouquet")]["qty_milli"] == 64000
+    # Application locking is exercised by MemoryDB; distributed Firestore
+    # contention remains covered by the separate emulator acceptance gate.
+
+
+def test_cancellation_reserves_the_company_number_and_never_renumbers_issued_source(db):
+    first = issue("store", key="company-to-cancel")
+    l.execute("invoice.cancel:"+first["id"], d.Cancel(reason="Fictional company cancellation"),
+              ACTOR, "company-cancellation", l.cancellation(first["id"]))
+    second = issue("talabat", key="company-after-cancel")
+    assert (first["number"], second["number"]) == ("TGL#01", "TGL#02")
+    assert db.data["invoices/"+first["id"]]["number"] == "TGL#01"
+    assert db.data["invoice_state/"+first["id"]]["cancelled"] is True
+    assert db.data["invoice_counters/customer:green-leaf"]["last_value"] == 2
+    assert issue("store", customer=None, key="walk-in-after-cancel")["number"] == "POS-00001"
+
+
+@pytest.mark.parametrize("fault", ["missing_reservation", "mismatched_reservation", "missing_prefix"])
+def test_unreserved_or_missing_company_prefix_fails_without_stock_or_counter_writes(db, fault):
+    if fault == "missing_reservation":
+        db.collection("invoice_prefixes").document("TGL").delete()
+    elif fault == "mismatched_reservation":
+        db.collection("invoice_prefixes").document("TGL").set({"customer_id": "another-company"})
+    else:
+        db.data["customers/green-leaf"].pop("prefix")
+    before = deepcopy(db.data)
+    with pytest.raises(HTTPException) as error:
+        issue("store", key="company-prefix-fault")
+    assert error.value.status_code == 409
+    assert db.data == before
+
+
+def _seed_issued_pos_company_invoice(database, body, key):
+    """Seed a pre-PO-field operation exactly as the old source writer did.
+
+    The old operation's canonical request hash omitted the not-yet-existing
+    optional po_number field. Its named direct sale used shared POS numbering.
+    """
+    op_id = l.key(ACTOR["id"], "invoice.create", key)
+    payload = body.model_dump(mode="json")
+    payload.pop("po_number")
+    digest = l.key(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+    now = datetime.now(timezone.utc)
+    metadata = {"schema_version": 2, "actor_uid": ACTOR["id"], "created_at": now}
+    product = database.data["products/joori-bouquet"]
+    channel = database.data["channels/store"]
+    branch = database.data["branches/store-demo"]
+    customer = database.data["customers/green-leaf"]
+    line = {"product_id": "joori-bouquet", "name_en": product["name_en"], "name_ar": product["name_ar"],
+            "barcode": product["barcode"], "unit": product["unit"], "qty_milli": 1000,
+            "unit_price_fils": 5500, "gross_fils": 5500, "cost_fils": 1300, "discount_fils": 0, "total_fils": 5500}
+    result = {"id": op_id, "number": "POS-00007", "total_fils": 5500, "channel_id": "store", "branch_id": "store-demo",
+              "channel_name": channel["name_en"], "branch_name": branch["name_en"]}
+    source = {**metadata, "number": "POS-00007", "prefix": "POS", "sequence": 7, "status": "active",
+              "channel_id": "store", "branch_id": "store-demo", "customer_id": "green-leaf", "warehouse_id": "main",
+              "group": "direct", "platform": None, "channel_name_en": channel["name_en"], "channel_name_ar": channel["name_ar"],
+              "branch_name_en": branch["name_en"], "branch_name_ar": branch["name_ar"],
+              "customer_name_en": customer["name_en"], "customer_name_ar": customer["name_ar"],
+              "lines": [line], "subtotal_fils": 5500, "discount_fils": 0, "total_fils": 5500,
+              "cost_fils": 1300, "commission_fils": 0, "discount_type": "none", "discount_bps": 0,
+              "payment_method": "cash", "external_ref": None, "local_ref": None, "tax_enabled": False}
+    database.collection("invoices").document(op_id).set(source)
+    database.collection(f"invoices/{op_id}/lines").document("000").set(line)
+    database.collection("invoice_state").document(op_id).set({"cancelled": False, "returned": {}, "refund_fils": 0})
+    database.collection("invoice_counters").document("shared-pos").set({"last_value": 7})
+    balance = database.data["inventory_balances/"+l.key("main", "joori-bouquet")]
+    balance.update(qty_milli=99000, value_fils=128700, updated_at=now)
+    database.collection("inventory_moves").document(op_id+"-000").set({**metadata, "product_id": "joori-bouquet",
+        "warehouse_id": "main", "delta_milli": -1000, "value_delta_fils": -1300, "reason": "sale", "source_id": op_id, "at": now})
+    database.collection("operations").document(op_id).set({**metadata, "action": "invoice.create", "request_hash": digest, "result": result})
+    database.collection("audit_logs").document(op_id).set({**metadata, "action": "invoice.create", "entity_ref": op_id})
+    return result
+
+
+def test_old_named_pos_operation_replays_original_number_without_any_mutation(db):
+    body = request()
+    key = "legacy-pos-retry"
+    expected = _seed_issued_pos_company_invoice(db, body, key)
+    # A replay must not depend on the company's current prefix reservation.
+    reservation = deepcopy(db.data["invoice_prefixes/TGL"])
+    db.collection("invoice_prefixes").document("TGL").delete()
+    before = deepcopy(db.data)
+    assert l.execute("invoice.create", body, ACTOR, key, l.sale) == expected
+    assert db.data == before
+    assert "invoice_counters/customer:green-leaf" not in db.data
+    db.collection("invoice_prefixes").document("TGL").set(reservation)
+    old_source = deepcopy(db.data["invoices/"+expected["id"]])
+    assert issue("talabat", key="new-company-after-legacy")["number"] == "TGL#01"
+    assert issue("store", customer=None, key="new-walk-in-after-legacy")["number"] == "POS-00008"
+    assert db.data["invoices/"+expected["id"]] == old_source
+
+
+@pytest.mark.parametrize("overrides", [{"po_number": "NEW-PO"}, {"expected_total_fils": 5500}])
+def test_legacy_replay_compatibility_never_accepts_a_changed_request(db, overrides):
+    key = "legacy-pos-changed"
+    _seed_issued_pos_company_invoice(db, request(), key)
+    before = deepcopy(db.data)
+    with pytest.raises(HTTPException) as error:
+        l.execute("invoice.create", request(**overrides), ACTOR, key, l.sale)
+    assert error.value.status_code == 409
+    assert db.data == before

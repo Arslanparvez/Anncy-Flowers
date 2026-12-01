@@ -1,0 +1,82 @@
+"""The current Anncy register: one company, three customer-specific bill catalogues.
+
+Amounts are integer fils (1 KWD = 1,000 fils). Include zero-quantity bill rows:
+they are valid sale items. Keep customer-specific names and barcodes exactly as
+printed, since the supplied bills reuse some barcodes for different descriptions.
+The Trolley-stamped bill belongs to Trolley. No customer receives an automatic
+discount; only the listed unit prices apply unless a discount is entered manually.
+"""
+from copy import deepcopy
+
+CHANNEL_ID = "anncy"
+COMPANY = {"id": CHANNEL_ID, "name_en": "Anncy Flowers", "name_ar": "أنسي للزهور"}
+
+
+def product(ident, en, ar, barcode, price):
+    return {"id": ident, "name_en": en, "name_ar": ar, "barcode": barcode,
+            "sale_price_fils": price, "unit": "piece"}
+
+
+CUSTOMERS = [
+    {"id": "anncy-trolley", "name_en": "Trolley", "name_ar": "ترولي", "prefix": "TRL",
+     "discount_bps": 0, "products": [
+         product("trolley-bouquet-rose", "Bouquet rose", "باقة ورد", "895060123598", 8093),
+         product("trolley-baby-rose", "Baby Rose Bouquet", "باقة بيبي روز", "895060123765", 6175),
+         product("trolley-rose-1", "Rose 1", "وردة واحدة", "895060123611", 1073),
+         product("trolley-bouquet-crazy", "Bouquet Crazy", "باقة كريزي", "895060123758", 3575),
+     ]},
+    {"id": "anncy-mutlaa", "name_en": "Jamaya Al Multaa City", "name_ar": "جمعية المطلاع التعاونية", "prefix": "MLT",
+     "discount_bps": 0, "products": [
+         product("mutlaa-zohour-banch", "Zohour Banch", "زهور ليليم", "895060123734", 4500),
+         product("mutlaa-craz-bouquet", "Craz Bouquet", "كرز", "895060123741", 5450),
+         product("mutlaa-rose-bouquet", "Rose Bouquet", "جوري", "895060123758", 6250),
+         product("mutlaa-baby-rose", "Baby Rose bouquet", "بيبي", "895060123765", 6250),
+         product("mutlaa-rose-habbah", "Rose Habbah", "حبة ورد", "895060123789", 900),
+         product("mutlaa-balloon", "Balloon", "بالون", "895060123772", 900),
+     ]},
+    {"id": "anncy-saad", "name_en": "Jamaya Madinat Saad Al Abdullah Cooperative Society",
+     "name_ar": "جمعية مدينة سعد العبدالله التعاونية", "prefix": "SAA",
+     "discount_bps": 0, "products": [
+         product("saad-astomeriya", "Astomeriya", "زهور الاستوميريا", "895060123727", 3400),
+         product("saad-rose-baby", "Rose baby", "زهور البيبي روز", "895060123765", 4000),
+         product("saad-crazy", "Crazy", "زهور الكرز", "895060123741", 3000),
+         product("saad-roses", "Roses", "زهور الجوري", "895060123758", 3350),
+         product("saad-liliyem", "Liliyem", "زهور ليليم", "895060123734", 4500),
+     ]},
+]
+
+
+def all_customers(db=None):
+    """Built-in bill catalogues followed by persisted company catalogues."""
+    if db is None:
+        from .core import get_db
+        db = get_db()
+    snapshots = list(db.collection("pos_company_catalogues").limit(1001).stream())
+    if len(snapshots) > 1000:
+        from fastapi import HTTPException
+        raise HTTPException(422, "Company catalogue exceeds 1000 companies; contact support")
+    custom = [_public_customer(row.id, row.to_dict()) for row in snapshots
+              if row.to_dict().get("active", True)]
+    return deepcopy(CUSTOMERS) + sorted(custom, key=lambda row: (row["name_en"].casefold(), row["id"]))
+
+
+def _public_customer(ident, data):
+    return {"id": ident, **{field: deepcopy(data.get(field, [] if field == "products" else ""))
+            for field in ("name_en", "name_ar", "prefix", "products")}, "discount_bps": 0}
+
+
+def configuration(db=None):
+    """Return independent copies so callers cannot mutate the configured prices."""
+    return {"company": deepcopy(COMPANY), "channel_id": CHANNEL_ID, "customers": all_customers(db)}
+
+
+def customer(ident, db=None):
+    built_in = next((deepcopy(row) for row in CUSTOMERS if row["id"] == ident), None)
+    if built_in or not ident:
+        return built_in
+    if db is None:
+        from .core import get_db
+        db = get_db()
+    snapshot = db.collection("pos_company_catalogues").document(ident).get()
+    data = snapshot.to_dict() if snapshot.exists else None
+    return _public_customer(ident, data) if data and data.get("active", True) else None

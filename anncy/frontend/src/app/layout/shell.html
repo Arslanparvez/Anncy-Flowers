@@ -1,0 +1,33 @@
+<div class="shell" [class.shell-collapsed]="collapsed()" [class.navigation-open]="mobileOpen()" (window:keydown.escape)="mobileOpen.set(false)">
+  <header class="app-topbar no-print">
+    <div class="topbar-identity">
+      <button type="button" class="mobile-menu ghost" (click)="mobileOpen.set(!mobileOpen())" [attr.aria-expanded]="mobileOpen()" aria-controls="primary-navigation" [attr.aria-label]="mobileOpen()?i.text('Close navigation','إغلاق قائمة التنقل'):i.text('Open navigation','فتح قائمة التنقل')"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+      <a routerLink="/pos" class="mobile-brand"><img src="/branding/anncy-logo.jpg" width="31" height="31" alt="">ANNCY FLOWERS</a>
+      <div class="topbar-breadcrumb"><span>{{i.text('Workspace','مساحة العمل')}}</span><span class="breadcrumb-divider" aria-hidden="true">/</span><span class="workspace-title">{{pageTitle()}}</span></div>
+    </div>
+    <div class="topbar-actions">
+      <span class="connection-state" [class.is-offline]="!connection.online()"><span aria-hidden="true"></span>{{connection.online()?i.text('Connected','متصل'):i.text('Offline','غير متصل')}}</span>
+      <a class="topbar-sale" routerLink="/pos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{i.text('New sale','بيع جديد')}}</a>
+      <div class="topbar-user"><span class="profile-avatar" aria-hidden="true">{{initials()}}</span><div><strong>{{auth.profile()?.name||i.text('Anncy team','فريق أنسي')}}</strong><small>{{i.text('ANNCY FLOWERS','أنسي للزهور')}}</small></div></div>
+    </div>
+  </header>
+  @if(mobileOpen()){<button class="navigation-backdrop no-print" type="button" (click)="mobileOpen.set(false)" [attr.aria-label]="i.text('Close navigation','إغلاق قائمة التنقل')"></button>}
+  <nav class="side" id="primary-navigation" [attr.aria-label]="i.text('Main navigation','التنقل الرئيسي')">
+    <div class="sidebar-brand"><img src="/branding/anncy-logo.jpg" width="43" height="43" alt="Anncy Flower Boutique"><span><strong>ANNCY</strong><small>FLOWER BOUTIQUE</small></span>@if(mobileOpen()){<button type="button" class="sidebar-close" (click)="mobileOpen.set(false)" [attr.aria-label]="i.text('Close navigation','إغلاق قائمة التنقل')">×</button>}</div>
+    <div class="nav-scroll">
+      @for(group of navGroups;track group.en){<div class="nav-group"><p class="nav-group-label">{{i.text(group.en,group.ar)}}</p>@for(link of group.links;track link.path){<a [routerLink]="link.path" routerLinkActive="on" ariaCurrentWhenActive="page" [title]="i.text(link.en,link.ar)" (click)="mobileOpen.set(false)"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path [attr.d]="link.icon"/></svg><span class="nav-label">{{i.text(link.en,link.ar)}}</span></a>}</div>}
+    </div>
+    <div class="sidebar-workspace"><strong>Anncy Flowers</strong><small>{{i.text('Kuwait · Kuwaiti Dinar','الكويت · الدينار الكويتي')}}</small></div>
+    <div class="nav-footer">
+      <button type="button" class="ghost nav-action" (click)="i.toggle()" [title]="i.t('lang')"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM3 12h18M12 3c4 5 4 13 0 18-4-5-4-13 0-18Z"/></svg><span class="nav-label">{{i.t('lang')}}</span></button>
+      <button type="button" class="ghost nav-action" (click)="out()" [title]="i.t('logout')"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M9 12h12m-4-4 4 4-4 4"/></svg><span class="nav-label">{{i.t('logout')}}</span></button>
+      <button type="button" class="ghost nav-action nav-collapse" (click)="collapsed.set(!collapsed())" [attr.aria-expanded]="!collapsed()" [title]="collapsed()?i.text('Expand sidebar','توسيع القائمة الجانبية'):i.text('Collapse sidebar','طي القائمة الجانبية')"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m13 7-5 5 5 5m5-10-5 5 5 5"/></svg><span class="nav-label">{{i.text('Collapse sidebar','طي القائمة الجانبية')}}</span></button>
+    </div>
+  </nav>
+  <main>
+    @if(demo){<p class="demo-banner no-print">{{i.text('LOCAL DEMONSTRATION · Sample data resets when the API restarts. Cloud services are not connected.','عرض محلي تجريبي · تُمسح البيانات التجريبية عند إعادة تشغيل الخادم. الخدمات السحابية غير متصلة.')}}</p>}
+    @if(ready()){<router-outlet />}
+    @else if(profileError()){<div class="report-error" role="alert"><p>{{profileError()}}</p><button class="ghost" type="button" [disabled]="profileLoading()" (click)="loadProfile()">{{i.text('Retry loading profile','إعادة تحميل الملف الشخصي')}}</button></div>}
+    @else{<p role="status">{{i.text('Loading your workspace…','جار تحميل مساحة العمل…')}}</p>}
+  </main>
+</div>

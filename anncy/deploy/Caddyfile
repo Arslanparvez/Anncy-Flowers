@@ -1,0 +1,18 @@
+# Replace these example domains and inject secrets into the API container.
+pos.example.invalid {
+    encode zstd gzip
+    root * /srv/anncy/browser
+    try_files {path} /index.html
+    file_server
+    header {
+        X-Content-Type-Options nosniff
+        Referrer-Policy same-origin
+        Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://*.r2.cloudflarestorage.com; connect-src 'self' https://api.example.invalid https://*.googleapis.com https://*.firebaseio.com https://*.r2.cloudflarestorage.com; frame-src https://*.firebaseapp.com; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    }
+    @sw path /sw.js
+    header @sw Cache-Control "no-cache"
+}
+api.example.invalid {
+    reverse_proxy api:8000
+    header X-Content-Type-Options nosniff
+}

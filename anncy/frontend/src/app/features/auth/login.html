@@ -1,0 +1,21 @@
+<div class="login-screen">
+  <section class="login-brand-panel" aria-label="Anncy Flowers">
+    <div class="login-brand"><img src="/branding/anncy-logo.jpg" width="54" height="54" alt=""><span>ANNCY<small>FLOWER BOUTIQUE</small></span></div>
+    <div class="login-introduction"><p>{{i.text('THE ANNCY WORKSPACE','مساحة عمل أنسي')}}</p><h2>{{i.text('Beautiful flowers.','زهور جميلة.')}}<br><span>{{i.text('Well-run business.','وعمل منظّم.')}}</span></h2><div class="login-flower" aria-hidden="true"><svg viewBox="0 0 300 220"><path d="M151 213V102m0 74c-51 0-79-35-79-61 47 0 79 22 79 61Zm0-35c47 0 81-24 81-60-44 0-81 23-81 60ZM151 102c-40 0-76-44-57-75 29-2 52 19 57 42 0-35 27-57 51-49 20 40-17 82-51 82Z"/><path d="M108 213h86M151 166c-22-29-44-37-65-42m65 8c24-27 48-37 69-42"/></svg></div><ul><li><span aria-hidden="true">✓</span>{{i.text('Simple, customer-specific sales','مبيعات بسيطة بأسعار كل عميل')}}</li><li><span aria-hidden="true">✓</span>{{i.text('Professional invoices and records','فواتير وسجلات منظّمة')}}</li><li><span aria-hidden="true">✓</span>{{i.text('Everyday expenses, accounted for','متابعة المصروفات اليومية')}}</li></ul></div>
+    <small class="login-brand-footer">ANNCY FLOWERS <span>·</span> {{i.text('Kuwait','الكويت')}}</small>
+  </section>
+  <section class="login-form-panel">
+    <form class="login login-card" [formGroup]="form" (ngSubmit)="go()" novalidate>
+      <div class="login-mobile-brand"><img src="/branding/anncy-logo.jpg" alt="" width="38" height="38"><strong>ANNCY FLOWERS</strong></div>
+      <p class="eyebrow">{{i.text('YOUR BUSINESS WORKSPACE','مساحة عملك')}}</p><h1>{{i.text('Welcome back.','مرحباً بعودتك.')}}</h1><p class="login-form-description">{{i.text('Sign in to manage your Anncy Flowers business.','سجّل الدخول لإدارة أعمال أنسي للزهور.')}}</p>
+      @if(error){<div role="alert" class="report-error">{{error}}</div>}
+      @if(demo){<p class="demo-banner">{{i.text('Local demonstration. Sample data only; no cloud account required.','عرض محلي ببيانات تجريبية. لا يتطلب حساباً سحابياً.')}}</p><button class="primary full login-submit" type="button" [disabled]="busy" (click)="demoSignIn()">{{i.text('Open demonstration','فتح العرض التجريبي')}}</button>}
+      @else{
+        <label for="email">{{i.text('Email address','البريد الإلكتروني')}}<input id="email" type="email" formControlName="email" autocomplete="username" [placeholder]="i.text('you@company.com','you@company.com')" required></label>
+        <label for="password">{{i.t('pass')}}<div class="login-password"><input id="password" [type]="showPassword?'text':'password'" formControlName="password" autocomplete="current-password" [placeholder]="i.text('Enter your password','أدخل كلمة المرور')" required><button type="button" class="password-toggle" (click)="showPassword=!showPassword" [attr.aria-label]="showPassword?i.text('Hide password','إخفاء كلمة المرور'):i.text('Show password','إظهار كلمة المرور')" [attr.aria-pressed]="showPassword"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button></div></label>
+        <button class="primary full login-submit" [disabled]="busy||form.invalid">{{busy?i.text('Signing in…','جار تسجيل الدخول…'):i.text('Sign in','تسجيل الدخول')}}</button>
+      }
+      <div class="login-form-footer"><span>{{i.text('Anncy Flowers · Team access','أنسي للزهور · دخول الفريق')}}</span><button type="button" class="ghost" (click)="i.toggle()"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c4 5 4 13 0 18-4-5-4-13 0-18Z"/></svg>{{i.t('lang')}}</button></div>
+    </form>
+  </section>
+</div>

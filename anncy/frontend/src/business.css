@@ -1,0 +1,5 @@
+/* Compatibility entrypoint for development servers started before the UI update.
+ * Keep the active workspace theme available until their next restart.
+ * Suspended feature styling is preserved in legacy-business.css.
+ */
+@import './workspace-ui.css';

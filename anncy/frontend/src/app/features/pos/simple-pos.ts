@@ -1,0 +1,83 @@
+import { Component, inject, signal, computed } from '@angular/core';
+import { RouterLink } from '@angular/router';
+import { FormsModule } from '@angular/forms';
+import { firstValueFrom, timeout } from 'rxjs';
+import { I18n } from '../../core/i18n.service';
+import { Api } from '../../core/api.service';
+import { Connection } from '../../core/connection.service';
+import { isWholeSaleQuantity, scaled, ratio } from '../../core/money';
+import { apiError } from '../../core/api-error';
+
+interface Product { id: string; name_en: string; name_ar: string; barcode: string; sale_price_fils: number; }
+interface Customer { id: string; name_en: string; name_ar: string; prefix: string; products: Product[]; }
+interface CartLine { p: Product; qty: number | null; quantityTouched: boolean; }
+
+// The inventory-enabled register remains in pos.ts while suspended.
+@Component({ selector: 'app-pos', imports: [FormsModule, RouterLink], templateUrl: './simple-pos.html', styleUrl: './simple-pos.css' })
+export class Pos {
+  readonly i=inject(I18n);readonly api=inject(Api);readonly connection=inject(Connection);
+  readonly customers=signal<Customer[]>([]);readonly products=signal<Product[]>([]);
+  readonly cart=signal<CartLine[]>([]);readonly query=signal('');readonly selectedProduct=signal('');
+  readonly error=signal('');readonly notice=signal('');readonly loading=signal(false);readonly saving=signal(false);readonly receipt=signal<any>(null);
+  readonly validQuantity=isWholeSaleQuantity;
+  readonly invalidQuantity=computed(()=>this.cart().some(line=>!this.validQuantity(line.qty)));
+  readonly uncertain=signal(false);readonly locked=computed(()=>this.saving()||this.uncertain());
+  readonly shown=computed(()=>this.products().filter(p=>`${p.name_en} ${p.name_ar} ${p.barcode}`.toLowerCase().includes(this.query().trim().toLowerCase())));
+  readonly selected=computed(()=>this.products().find(p=>p.id===this.selectedProduct()));
+  readonly subtotal=computed(()=>this.cart().reduce((sum,line)=>sum+(this.validQuantity(line.qty)?line.p.sale_price_fils*line.qty!:0),0));
+  customer='';discountType='none';discountValue:string|number='0';payment='on_account';paymentStatus='unpaid';externalRef='';poNumber='';
+  private pending:{body:any;key:string}|null=null;
+  constructor(){void this.initialize();}
+  currentCustomer(){return this.customers().find(c=>c.id===this.customer);}
+  validPayment(){const method=this.pending?.body.payment_method??this.payment;return this.pending?['cash','bank_transfer','cheque','on_account'].includes(method):this.paymentStatus==='unpaid'?method==='on_account':this.paymentStatus==='received'&&['cash','bank_transfer','cheque'].includes(method);}
+  changePaymentStatus(status:string){if(this.locked())return;this.paymentStatus=status;this.payment=status==='unpaid'?'on_account':'';}
+  discountAmount(){try{return this.discountType==='percent'?ratio(this.subtotal(),10000,scaled(this.discountValue,2)):this.discountType==='fixed'?scaled(this.discountValue):0;}catch{return 0;}}
+  total(){return Math.max(0,this.subtotal()-this.discountAmount());}
+  async initialize(){
+    if(this.loading())return;this.loading.set(true);this.error.set('');
+    try{const config=await firstValueFrom(this.api.get<{customers:Customer[]}>('pos/configuration').pipe(timeout(20000)));this.customers.set(config.customers);}
+    catch(error){this.error.set(apiError(error,this.i.text('Could not load customers and products. Check the connection and retry.','تعذر تحميل العملاء والمنتجات. تحقق من الاتصال وأعد المحاولة.')));}
+    finally{this.loading.set(false);}
+  }
+  changeCustomer(id:string){
+    if(this.locked())return;this.customer=id;this.cart.set([]);this.query.set('');this.selectedProduct.set('');this.receipt.set(null);this.error.set('');this.notice.set('');this.externalRef='';this.poNumber='';this.payment='on_account';this.paymentStatus='unpaid';
+    const customer=this.currentCustomer();this.products.set(customer?.products??[]);this.discountType='none';this.discountValue=0;
+  }
+  add(p:Product){if(this.locked()||!this.customer||!this.products().some(row=>row.id===p.id))return;this.receipt.set(null);this.notice.set('');this.cart.update(rows=>rows.some(x=>x.p.id===p.id)?rows.map(x=>x.p.id===p.id?{...x,qty:this.validQuantity(x.qty)?x.qty!+1:1,quantityTouched:true}:x):[...rows,{p,qty:1,quantityTouched:false}]);}
+  readonly unitCount=computed(()=>this.cart().reduce((sum,line)=>sum+(this.validQuantity(line.qty)?line.qty!:0),0));
+  lineTotal(line:CartLine){return this.validQuantity(line.qty)?line.p.sale_price_fils*line.qty!:0;}
+  adjustQuantity(id:string,change:number){const line=this.cart().find(row=>row.p.id===id);if(line&&this.validQuantity(line.qty)){const next=line.qty!+change;if(this.validQuantity(next))this.quantity(id,next);}}
+  quantity(id:string,value:number|null){if(this.locked())return;const qty=typeof value==='number'&&Number.isFinite(value)?value:null;this.cart.update(rows=>rows.map(x=>x.p.id===id?{...x,qty,quantityTouched:x.quantityTouched||qty!==null}:x));}
+  touchQuantity(id:string){this.cart.update(rows=>rows.map(x=>x.p.id===id?{...x,quantityTouched:true}:x));}
+  remove(id:string){if(!this.locked())this.cart.update(rows=>rows.filter(x=>x.p.id!==id));}
+  search(value:string){if(!this.locked()){this.query.set(value);this.selectedProduct.set('');}}
+  scan(){const p=this.products().find(p=>p.barcode===this.query().trim());if(p){this.selectedProduct.set(p.id);this.add(p);this.query.set('');}}
+  clear(){if(!this.locked()){this.cart.set([]);this.error.set('');}}
+  async complete(){
+    if(this.saving()||!this.cart().length)return;
+    if(this.invalidQuantity()){this.cart.update(rows=>rows.map(line=>({...line,quantityTouched:true})));return;}
+    this.error.set('');this.notice.set('');this.receipt.set(null);this.saving.set(true);
+    try{
+      if(!this.customer)throw new Error(this.i.text('Select a customer.','اختر العميل.'));
+      if(!this.validPayment())throw new Error(this.i.text('Select the payment status and, if received, its method.','اختر حالة الدفع وطريقته إذا استُلم.'));
+      if(!this.pending){
+        const discountBps=this.discountType==='percent'?scaled(this.discountValue,2):0;
+        const discountFils=this.discountType==='fixed'?scaled(this.discountValue):0;
+        if(discountBps>10000||discountFils>this.subtotal())throw new Error(this.i.text('Discount exceeds the sale value.','الخصم يتجاوز قيمة البيع.'));
+        const body={customer_id:this.customer,payment_method:this.payment,
+          items:this.cart().map(line=>({product_id:line.p.id,qty_milli:line.qty!*1000,expected_price_fils:line.p.sale_price_fils})),
+          discount_type:this.discountType,discount_bps:discountBps,discount_fils:discountFils,expected_total_fils:this.total(),
+          ...(this.poNumber.trim()?{po_number:this.poNumber.trim()}:{}),external_ref:this.externalRef.trim()||null};
+        this.pending={body,key:crypto.randomUUID()};
+      }
+      const original=this.pending;
+      const receipt=await firstValueFrom(this.api.invoice(original.body,original.key).pipe(timeout(20000)));
+      this.pending=null;this.uncertain.set(false);this.receipt.set({...receipt,payment_method:original.body.payment_method});this.cart.set([]);this.externalRef='';this.poNumber='';this.payment='on_account';this.paymentStatus='unpaid';
+      this.notice.set(this.i.text('Sale saved.','تم حفظ البيع.'));
+    }catch(error:any){
+      const definitive=error.status>0&&error.status<500&&error.status!==408&&error.status!==429;
+      if(definitive||!this.pending){this.pending=null;this.uncertain.set(false);}else this.uncertain.set(true);
+      this.error.set(apiError(error,this.i.text('The sale could not be confirmed. Retry the original sale.','تعذر تأكيد البيع. أعد محاولة البيع الأصلي.')));
+    }finally{this.saving.set(false);}
+  }
+}

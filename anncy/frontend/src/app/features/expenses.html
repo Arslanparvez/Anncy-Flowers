@@ -1,0 +1,70 @@
+<header class="page-heading">
+  <div><p class="eyebrow">{{i.text('BUSINESS ACCOUNTS','حسابات الأعمال')}}</p><h1>{{i.text('Expenses','المصروفات')}}</h1><p class="muted">{{i.text('Keep everyday spending organised and accounted for.','نظّم مصروفات العمل اليومية وتابعها بوضوح.')}}</p></div>
+</header>
+@if(error()){<div class="report-error" role="alert">{{error()}}</div>}
+@if(message()){<div class="success-message" role="status">{{message()}}</div>}
+<div class="expense-metrics" aria-live="polite">
+  <div class="expense-metric expense-metric-total"><span>{{i.text('Filtered total','إجمالي المصروفات المطابقة')}}</span><strong><bdi>{{hasLoaded()?i.amount(total()):'—'}}</bdi></strong><small>{{i.text('All expenses matching the applied filters','جميع المصروفات المطابقة للفلاتر المطبقة')}}</small></div>
+  <div class="expense-metric"><span>{{i.text('Matching expenses','المصروفات المطابقة')}}</span><strong>{{hasLoaded()?recordCount():'—'}}</strong><small>{{i.text('Records in the selected period','السجلات في الفترة المحددة')}}</small></div>
+  <div class="expense-metric"><span>{{i.text('Expense categories','فئات المصروفات')}}</span><strong>{{hasLoaded()?categoryCount():'—'}}</strong><small>{{i.text('Categories matching the applied filters','الفئات المطابقة للفلاتر المطبقة')}}</small></div>
+</div>
+<div class="expense-layout">
+  <section class="report-panel expense-compose">
+    <div class="expense-panel-heading"><span class="expense-section-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3ZM9 7h6M9 11h6M12 14v4m-2-2h4"/></svg></span><div><h2>{{i.text('New expense','مصروف جديد')}}</h2><p>{{i.text('Add a business expense','إضافة مصروف للعمل')}}</p></div></div>
+    <form class="expense-form" #expenseForm="ngForm" (ngSubmit)="expenseForm.valid&&submit()">
+      <fieldset [disabled]="locked()">
+        <div class="expense-amount-field"><label for="expense-amount">{{i.text('Expense amount','مبلغ المصروف')}}</label><div class="expense-amount-input"><span>KWD</span><input id="expense-amount" name="expense-amount" type="number" min="0.001" max="1000000" step="0.001" [(ngModel)]="form.amount" placeholder="0.000" required></div></div>
+        <div class="expense-form-pair">
+          <label>{{i.text('Date','التاريخ')}}<input name="expense-date" type="date" [(ngModel)]="form.date" required></label>
+          <label>{{i.text('Category','الفئة')}}<select name="expense-category" [(ngModel)]="form.category" required>@for(c of categories;track c[0]){<option [value]="c[0]">{{i.text(c[1],c[2])}}</option>}</select></label>
+        </div>
+        <div class="expense-vendor-field">
+          <label>{{i.text('Vendor','المورد')}}<select name="expense-vendor" [ngModel]="addingVendor()?'__add_vendor__':form.vendor_id" (ngModelChange)="selectVendor($event)" [disabled]="vendorsLoading()">
+            <option value="">{{i.text('Select vendor (optional)','اختر المورد (اختياري)')}}</option>
+            @for(vendor of vendors();track vendor.id){<option [value]="vendor.id">{{vendor.name}}</option>}
+            <option value="__add_vendor__">{{i.text('+ Add new vendor','+ إضافة مورد جديد')}}</option>
+          </select></label>
+          @if(vendorError()){<p class="expense-vendor-error" role="alert">{{vendorError()}}</p><button type="button" class="ghost" [disabled]="vendorsLoading()" (click)="loadVendors()">{{i.text('Retry loading vendors','إعادة تحميل الموردين')}}</button>}
+          @if(addingVendor()){
+            <div class="expense-add-vendor">
+              <label>{{i.text('New vendor name','اسم المورد الجديد')}}<input name="expense-new-vendor" [(ngModel)]="newVendorName" maxlength="120" [placeholder]="i.text('Enter vendor name','أدخل اسم المورد')"></label>
+              @if(newVendorError()){<p class="expense-vendor-error" role="alert">{{newVendorError()}}</p>}
+              <div class="expense-vendor-actions"><button type="button" class="primary" [disabled]="savingVendor()||!newVendorName.trim()" (click)="addVendor()">{{savingVendor()?i.text('Saving…','جار الحفظ…'):i.text('Add vendor','إضافة المورد')}}</button><button type="button" class="ghost" (click)="addingVendor.set(false)">{{i.text('Cancel','إلغاء')}}</button></div>
+            </div>
+          }
+        </div>
+        <label>{{i.text('Description','الوصف')}}<input name="expense-description" [(ngModel)]="form.description" minlength="3" maxlength="500" [placeholder]="i.text('What was this expense for?','ما الغرض من هذا المصروف؟')" required></label>
+        <label>{{i.text('Invoice / Bill No','رقم الفاتورة')}}<input name="expense-bill-id" [(ngModel)]="form.bill_id" maxlength="120" [placeholder]="i.text('Invoice or bill number (optional)','رقم الفاتورة (اختياري)')"></label>
+        <label>{{i.text('Payment method','طريقة الدفع')}}<select name="expense-payment" [(ngModel)]="form.payment_method" required><option value="cash">{{i.text('Cash','نقداً')}}</option><option value="bank_transfer">{{i.text('Bank transfer','تحويل بنكي')}}</option><option value="cheque">{{i.text('Cheque','شيك')}}</option></select></label>
+        <div class="expense-receipt"><label for="expense-receipt"><span>{{i.text('Receipt','الإيصال')}} <small>{{i.text('Optional','اختياري')}}</small></span><span class="expense-upload-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V3m-4 4 4-4 4 4M4 14v6h16v-6"/></svg></span></label><p>{{i.text('Attach an image or PDF for your records.','أرفق صورة أو ملف PDF مع السجل.')}}</p><input id="expense-receipt" name="expense-receipt" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" (change)="uploadReceipt($event)">
+        @if(uploading()){<small class="expense-receipt-status" role="status">{{i.text('Uploading receipt…','جار رفع الإيصال…')}}</small>}
+        @if(form.receipt_file_id){<small class="expense-receipt-status expense-receipt-ready" role="status">{{i.text('Receipt attached','تم إرفاق الإيصال')}}</small>}</div>
+      </fieldset>
+      <button type="submit" class="primary full" [disabled]="busy()||uploading()||savingVendor()||addingVendor()||(!uncertain()&&expenseForm.invalid)">{{busy()?i.text('Saving…','جار الحفظ…'):uncertain()?i.text('Retry original expense','إعادة محاولة المصروف الأصلي'):i.text('Save expense','حفظ المصروف')}}</button>
+      @if(uncertain()){<p class="muted expense-retry-note" role="status">{{i.text('The save result is unconfirmed. Retry the original expense to avoid a duplicate.','نتيجة الحفظ غير مؤكدة. أعد محاولة المصروف الأصلي لتجنب التكرار.')}}</p>}
+    </form>
+  </section>
+  <section class="report-panel expense-records" [attr.aria-busy]="loading()">
+    <div class="expense-records-heading"><div><h2>{{i.text('Expense records','سجل المصروفات')}}</h2><p>{{i.text('Filter spending by vendor, category and period.','تصفية المصروفات حسب المورد والفئة والفترة.')}}</p></div><span class="badge expense-record-count">{{recordCount()}} {{i.text('records','سجلات')}}</span></div>
+    <form class="expense-range" #filters="ngForm" (ngSubmit)="filters.valid&&load()">
+      <label>{{i.text('Month','الشهر')}}<input name="expense-month" type="month" [ngModel]="month" (ngModelChange)="selectMonth($event)" [disabled]="loading()"></label>
+      <label>{{i.text('Vendor','المورد')}}<select name="expense-filter-vendor" [(ngModel)]="filterVendor" [disabled]="loading()||vendorsLoading()"><option value="">{{i.text('All vendors','جميع الموردين')}}</option>@for(vendor of vendors();track vendor.id){<option [value]="vendor.id">{{vendor.name}}</option>}</select></label>
+      <label>{{i.text('Category','الفئة')}}<select name="expense-filter-category" [(ngModel)]="filterCategory" [disabled]="loading()"><option value="">{{i.text('All categories','جميع الفئات')}}</option>@for(c of categories;track c[0]){<option [value]="c[0]">{{i.text(c[1],c[2])}}</option>}</select></label>
+      <label>{{i.text('From','من')}}<input name="expense-start" type="date" [(ngModel)]="start" (ngModelChange)="month=''" [max]="end" [disabled]="loading()" required></label>
+      <label>{{i.text('To','إلى')}}<input name="expense-end" type="date" [(ngModel)]="end" (ngModelChange)="month=''" [min]="start" [disabled]="loading()" required></label>
+      <button type="submit" class="ghost" [disabled]="loading()||filters.invalid">{{i.text('Show expenses','عرض المصروفات')}}</button>
+    </form>
+    @if(listError()){<div class="report-error expense-list-message" role="alert">{{listError()}}</div>}
+    @if(rangeChanged()){<p class="expense-range-note" role="status">{{i.text('Select Show expenses to apply the changed filters.','اضغط عرض المصروفات لتطبيق الفلاتر الجديدة.')}}</p>}
+    <div class="table-scroll"><table class="mobile-records"><thead><tr><th>{{i.text('Date','التاريخ')}}</th><th>{{i.text('Vendor','المورد')}}</th><th>{{i.text('Invoice / Bill ID','رقم الفاتورة')}}</th><th class="expense-money">{{i.text('Amount','المبلغ')}}</th></tr></thead><tbody>
+      @for(row of rows();track row.id){<tr>
+        <td class="expense-date" [attr.data-label]="i.text('Date','التاريخ')"><bdi>{{row.date}}</bdi></td>
+        <td class="expense-vendor" [attr.data-label]="i.text('Vendor','المورد')">{{row.vendor_name||'—'}}</td>
+        <td class="expense-bill" [attr.data-label]="i.text('Invoice / Bill ID','رقم الفاتورة')"><bdi>{{row.bill_id||'—'}}</bdi></td>
+        <td class="expense-money" [attr.data-label]="i.text('Amount','المبلغ')"><bdi>{{i.amount(row.amount_fils)}}</bdi></td>
+      </tr>}
+      @empty{<tr><td colspan="4" class="empty-report"><div class="expense-empty"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3ZM9 7h6M9 11h6M9 15h3"/></svg></span><h3>{{loading()?i.text('Loading expenses…','جار تحميل المصروفات…'):hasLoaded()?i.text('No matching expenses','لا توجد مصروفات مطابقة'):i.text('Your expense records','سجل مصروفاتك')}}</h3><p>{{loading()?i.text('Your records will appear here shortly.','ستظهر سجلاتك هنا قريباً.'):hasLoaded()?i.text('Choose different filters, or add an expense.','اختر فلاتر أخرى أو أضف مصروفاً.'):i.text('Select Show expenses to load records.','اضغط عرض المصروفات لتحميل السجلات.')}}</p></div></td></tr>}
+    </tbody></table></div>
+    <div class="expense-records-footer"><span>{{i.text('Amounts shown in Kuwaiti dinars','المبالغ المعروضة بالدينار الكويتي')}}</span>@if(cursor()){<button type="button" class="ghost" [disabled]="loading()" (click)="load(true)">{{i.text('Load more','تحميل المزيد')}}</button>}</div>
+  </section>
+</div>

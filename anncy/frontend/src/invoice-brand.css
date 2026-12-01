@@ -1,0 +1,60 @@
+.invoice-brand {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.invoice-identity {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.invoice-logo {
+  display: block;
+  flex: 0 0 auto;
+  width: 112px;
+  height: 112px;
+  object-fit: contain;
+  border-radius: 4px;
+}
+
+.invoice-identity h2 {
+  margin: 0;
+  font-size: 1.5rem;
+  line-height: 1.25;
+}
+
+.invoice-identity p {
+  margin: 0.5rem 0 0;
+}
+
+.invoice-reference {
+  margin-inline-start: auto;
+  text-align: end;
+}
+
+@media print {
+  .invoice-brand {
+    flex-wrap: nowrap;
+    gap: 8mm;
+    break-inside: avoid;
+  }
+
+  .invoice-identity {
+    gap: 3mm;
+  }
+
+  .invoice-logo {
+    width: 28mm;
+    height: 28mm;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+
+  .invoice-identity h2 {
+    font-size: 18pt;
+  }
+}

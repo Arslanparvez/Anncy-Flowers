@@ -1,0 +1,117 @@
+from copy import deepcopy
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import core
+from app.demo_store import MemoryDB, atomic
+from app.main import app
+from app.routers import operations
+from app.services import ledger
+
+
+@pytest.fixture
+def client(monkeypatch):
+    db = MemoryDB()
+    monkeypatch.setattr(operations, "get_db", lambda: db)
+    monkeypatch.setattr(ledger, "get_db", lambda: db)
+    monkeypatch.setattr(ledger, "atomic", atomic)
+    app.dependency_overrides[core.current_user] = lambda: {"id": "expense-test-user", "access_mode": "mvp"}
+    try:
+        with TestClient(app) as client:
+            yield client, db
+    finally:
+        app.dependency_overrides.pop(core.current_user, None)
+
+
+def post_expense(client, key, **values):
+    body = {"date": "2026-11-15", "description": "Flowers for an event", "amount_fils": 12345,
+            "category": "flower_purchases", "payment_method": "cash", **values}
+    return client.post("/expenses", json=body, headers={"Idempotency-Key": key})
+
+
+def test_default_vendors_custom_vendor_persistence_and_duplicate_retries(client):
+    client, db = client
+    defaults = client.get("/expense-vendors").json()
+    assert [row["name"] for row in defaults] == ["Uni Party", "Al Khuzami Evet Company", "Joy"]
+    response = client.post("/expense-vendors", json={"name": "  New   Flower Vendor  "},
+                           headers={"Idempotency-Key": "vendor-request-one"})
+    assert response.status_code == 201
+    vendor = response.json()
+    assert vendor["name"] == "New Flower Vendor"
+    retry = client.post("/expense-vendors", json={"name": "new flower vendor"},
+                        headers={"Idempotency-Key": "vendor-request-two"})
+    assert retry.json() == vendor
+    assert vendor in client.get("/expense-vendors").json()
+    assert len([path for path in db.data if path.startswith("expense_vendors/")]) == 1
+    existing = client.post("/expense-vendors", json={"name": "  UNI   PARTY "},
+                           headers={"Idempotency-Key": "vendor-request-three"})
+    assert existing.json() == defaults[0]
+
+
+def test_expense_saves_vendor_snapshot_and_bill_id_and_retries_once(client):
+    client, db = client
+    response = post_expense(client, "expense-request-one", vendor_id="uni-party", bill_id=" BILL-001 ")
+    assert response.status_code == 201
+    saved = db.data["expenses/" + response.json()["id"]]
+    assert (saved["vendor_id"], saved["vendor_name"], saved["bill_id"]) == ("uni-party", "Uni Party", "BILL-001")
+    before = deepcopy(db.data)
+    assert post_expense(client, "expense-request-one", vendor_id="uni-party", bill_id=" BILL-001 ").json() == response.json()
+    assert db.data == before
+    custom = client.post("/expense-vendors", json={"name": "Custom Florist"},
+                         headers={"Idempotency-Key": "custom-vendor-request"}).json()
+    result = post_expense(client, "custom-expense-request", vendor_id=custom["id"])
+    assert db.data["expenses/" + result.json()["id"]]["vendor_name"] == "Custom Florist"
+
+
+def test_invalid_vendor_and_bill_id_fail_without_writing_and_old_payloads_still_work(client):
+    client, db = client
+    assert post_expense(client, "unknown-vendor-request", vendor_id="unknown").status_code == 404
+    assert not db.data
+    assert post_expense(client, "long-bill-request", bill_id="x" * 121).status_code == 422
+    assert not db.data
+    assert client.post("/expense-vendors", json={"name": "   "}, headers={"Idempotency-Key": "blank-vendor-request"}).status_code == 422
+    assert post_expense(client, "legacy-expense-request").status_code == 201
+
+
+def test_vendor_category_date_filters_and_totals_include_all_pages_and_legacy_rows(client):
+    client, db = client
+    for index in range(105):
+        db.collection("expenses").document(f"expense-{index:03d}").set({
+            "date": "2026-11-15", "vendor_id": "uni-party", "category": "flower_purchases", "amount_fils": 1001})
+    for ident, values in {
+        "rent": {"date": "2026-11-15", "vendor_id": "uni-party", "category": "rent", "amount_fils": 7000},
+        "joy": {"date": "2026-11-15", "vendor_id": "joy", "category": "flower_purchases", "amount_fils": 8000},
+        "october": {"date": "2026-10-31", "vendor_id": "uni-party", "category": "flower_purchases", "amount_fils": 9000},
+        "december": {"date": "2026-12-01", "vendor_id": "uni-party", "category": "flower_purchases", "amount_fils": 9000},
+        "legacy": {"date": "2026-11-30", "category": "other", "amount_fils": 3000},
+    }.items():
+        db.collection("expenses").document(ident).set(values)
+    params = {"start": "2026-11-01", "end": "2026-11-30", "vendor_id": "uni-party", "category": "flower_purchases"}
+    first = client.get("/records/expenses", params=params)
+    assert first.status_code == 200
+    first = first.json()
+    assert len(first["items"]) == 100
+    assert first["summary"] == {"total_fils": 105105, "count": 105, "category_count": 1}
+    second = client.get("/records/expenses", params={**params, "after": first["next_cursor"]}).json()
+    assert len(second["items"]) == 5 and second["next_cursor"] is None
+    assert second["summary"] == first["summary"]
+    assert not {row["id"] for row in first["items"]} & {row["id"] for row in second["items"]}
+    rent = client.get("/records/expenses", params={**params, "category": "rent"}).json()
+    assert rent["summary"]["total_fils"] == 7000
+    all_vendors = client.get("/records/expenses", params={"start": params["start"], "end": params["end"]}).json()
+    assert all_vendors["summary"] == {"total_fils": 123105, "count": 108, "category_count": 3}
+    empty = client.get("/records/expenses", params={**params, "vendor_id": "joy", "category": "rent"}).json()
+    assert empty["items"] == [] and empty["summary"]["total_fils"] == 0
+    assert client.get("/records/expenses", params={**params, "after": "joy"}).status_code == 422
+    assert client.get("/records/expenses", params={**params, "category": "invalid"}).status_code == 422
+    assert client.get("/records/expenses", params={**params, "end": "2026-10-01"}).status_code == 422
+
+
+def test_overlarge_period_does_not_return_a_partial_total(client):
+    client, db = client
+    for index in range(10001):
+        db.collection("expenses").document(f"expense-{index}").set({"date": "2026-11-15", "category": "rent", "amount_fils": 1000})
+    response = client.get("/records/expenses", params={"start": "2026-11-01", "end": "2026-11-30"})
+    assert response.status_code == 422
+    assert "shorter date range" in response.json()["detail"]

@@ -1,0 +1,641 @@
+"""Atomic source records, inventory book values and idempotency for all workflows.
+
+Writes are staged until every read and validation completes. The Firestore
+transaction retries the complete function; no network/file side effects occur
+inside it. Issued financial and movement records are never updated or deleted.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from datetime import datetime, timezone
+
+from fastapi import HTTPException
+from firebase_admin import firestore
+from google.api_core.exceptions import Aborted, DeadlineExceeded, ServiceUnavailable
+
+from .. import domain as d
+from ..core import get_db, can_use
+from .. import pos_catalogue
+from ..expense_vendors import DEFAULT_VENDORS, default_vendor, normalized_name
+
+
+def key(*parts: str) -> str:
+    return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
+
+
+class Work:
+    def __init__(self, db, transaction, op_id, actor):
+        self.db, self.tx, self.id, self.actor = db, transaction, op_id, actor
+        self.reads, self.writes, self.balances = {}, [], {}
+        self.now = datetime.now(timezone.utc)
+
+    def ref(self, collection, ident):
+        return self.db.collection(collection).document(ident)
+
+    def read(self, collection, ident, required=True, active=False):
+        path = (collection, ident)
+        if path not in self.reads:
+            snapshot = self.ref(*path).get(transaction=self.tx)
+            self.reads[path] = snapshot.to_dict() if snapshot.exists else None
+        value = self.reads[path]
+        if value is None and required:
+            raise HTTPException(404, f"{collection} record not found")
+        if active and value and value.get("active") is False:
+            raise HTTPException(409, f"{collection} record is inactive")
+        return value
+
+    def put(self, collection, ident, data):
+        self.writes.append((self.ref(collection, ident), data))
+
+    def source(self, collection, data, ident=None):
+        record = {**data, "schema_version": 2, "actor_uid": self.actor["id"], "created_at": self.now}
+        self.put(collection, ident or self.id, record)
+        return record
+
+    def warehouse(self, ident):
+        return self.read("warehouses", ident, active=True)
+
+    def balance(self, warehouse, product):
+        ident = key(warehouse, product)
+        if ident not in self.balances:
+            current = self.read("inventory_balances", ident, required=False)
+            self.balances[ident] = dict(current or {
+                "warehouse_id": warehouse, "product_id": product, "qty_milli": 0, "value_fils": 0,
+            })
+        return ident, self.balances[ident]
+
+    def stock(self, warehouse, product, delta, reason, value=None):
+        ident, balance = self.balance(warehouse, product)
+        qty, cost = balance["qty_milli"], balance["value_fils"]
+        if delta < 0:
+            if qty < -delta:
+                product_data = self.read("products", product, required=False) or {}
+                warehouse_data = self.read("warehouses", warehouse, required=False) or {}
+                name = product_data.get("name_en") or product
+                location = warehouse_data.get("name_en") or warehouse
+                raise HTTPException(409, f"Insufficient stock for {name} in {location}. "
+                                    f"Available: {d.quantity_text(qty)}; requested: {d.quantity_text(-delta)}. "
+                                    "Record or transfer stock to this warehouse.")
+            value = -(cost if qty == -delta else d.rounded_ratio(cost * -delta, qty))
+        elif value is None:
+            raise ValueError("Incoming stock requires a historical book value")
+        if delta == 0:
+            raise HTTPException(422, "Movement must change stock")
+        balance.update(qty_milli=qty + delta, value_fils=cost + value, updated_at=self.now)
+        self.source("inventory_moves", {
+            "product_id": product, "warehouse_id": warehouse, "delta_milli": delta,
+            "value_delta_fils": value, "reason": reason, "source_id": self.id, "at": self.now,
+        }, f"{self.id}-{len(self.writes):03d}")
+        return abs(value)
+
+    def flush(self):
+        for ident, balance in self.balances.items():
+            self.put("inventory_balances", ident, balance)
+        if len(self.writes) > 450:
+            raise HTTPException(422, "Operation is too large; split it before submitting")
+        for ref, data in self.writes:
+            self.tx.set(ref, data)
+
+
+def atomic(db, callback):
+    try:
+        return firestore.transactional(callback)(db.transaction(max_attempts=8))
+    except (Aborted, DeadlineExceeded, ServiceUnavailable) as exc:
+        raise HTTPException(503, "Transaction temporarily unavailable; retry with the same idempotency key",
+                            headers={"Retry-After": "2"}) from exc
+    except ValueError as exc:
+        if isinstance(exc.__cause__, Aborted):
+            raise HTTPException(503, "Transaction contention; retry with the same idempotency key",
+                                headers={"Retry-After": "2"}) from exc
+        raise
+
+
+def execute(action: str, body: d.Input, actor: dict, idempotency_key: str, callback):
+    if not idempotency_key or not 8 <= len(idempotency_key) <= 120:
+        raise HTTPException(422, "Idempotency-Key must contain 8–120 characters")
+    op_id = key(actor["id"], action, idempotency_key)
+    payload = body.model_dump(mode="json")
+    if isinstance(body, d.CustomerPayment) and payload.get("receipt_file_id") is None:
+        payload.pop("receipt_file_id", None)
+    # Preserve pre-SOA request hashes for queued sales retried after an upgrade.
+    # Optional new fields only affect the request when a value was supplied.
+    if isinstance(body, d.Sale) and body.po_number is None:
+        payload.pop("po_number", None)
+    if isinstance(body, d.Return):
+        for field in ("customer_id", "date"):
+            if payload[field] is None:
+                payload.pop(field)
+    digest = key(json.dumps(payload, sort_keys=True, separators=(",", ":")))
+    db = get_db()
+
+    def commit(transaction):
+        work = Work(db, transaction, op_id, actor)
+        previous = work.read("operations", op_id, required=False)
+        if previous:
+            if previous["request_hash"] != digest:
+                raise HTTPException(409, "Idempotency key was used with a different request")
+            return previous["result"]
+        result = callback(work, body)
+        work.source("operations", {"action": action, "request_hash": digest, "result": result})
+        work.source("audit_logs", {"action": action, "entity_ref": result.get("id", op_id)})
+        work.flush()
+        return result
+
+    return atomic(db, commit)
+
+
+def scoped(work: Work, channel_id, branch_id):
+    if not can_use(work.actor, channel_id, branch_id):
+        raise HTTPException(403, "No access to this branch/channel")
+    channel = work.read("channels", channel_id, active=True)
+    branch = work.read("branches", branch_id, active=True)
+    if branch["channel_id"] != channel_id:
+        raise HTTPException(422, "Branch does not belong to the channel")
+    warehouse = branch.get("warehouse_id")
+    if not warehouse:
+        raise HTTPException(409, "Assign a warehouse to this branch before transacting")
+    work.warehouse(warehouse)
+    return channel, branch, warehouse
+
+
+def price(work: Work, product_id, product, customer_id, channel_id):
+    customer_price = work.read("price_lists", key("customer", customer_id, product_id), required=False) if customer_id else None
+    channel_price = work.read("price_lists", key("channel", channel_id, product_id), required=False)
+    for entry in (customer_price, channel_price):
+        if entry and entry.get("active", True):
+            return entry["price_fils"]
+    if "price_fils" not in product:
+        raise HTTPException(409, "Legacy product needs integer-fils migration before use")
+    return product["price_fils"]
+
+
+def account(work: Work, customer_id, delta):
+    """Transactional projection for credit sales and separately recorded money.
+
+    All pre-feature invoices were paid at checkout and therefore have zero net
+    customer receivable. The source statement remains authoritative.
+    """
+    current = work.read("customer_account_balances", customer_id, required=False) or {"balance_fils": 0}
+    balance = current["balance_fils"] + delta
+    work.put("customer_account_balances", customer_id, {
+        "customer_id": customer_id, "balance_fils": balance, "updated_at": work.now,
+    })
+    return balance
+
+
+def sale(work: Work, body: d.Sale):
+    simple = body.channel_id == pos_catalogue.CHANNEL_ID
+    if simple:
+        if body.branch_id is not None:
+            raise HTTPException(422, "The Anncy register does not use branches")
+        configured = pos_catalogue.customer(body.customer_id, db=work.db)
+        if not configured:
+            raise HTTPException(422, "Select one of the configured Anncy customers")
+        # Persist the selected customer with the invoice, using the existing
+        # transactional prefix reservation and company-wide invoice counter.
+        from .invoice_prefixes import reserve
+        existing = work.read("customers", body.customer_id, required=False)
+        prefix = reserve(work, body.customer_id, configured["name_en"],
+                         (existing or {}).get("prefix") or configured["prefix"], existing)
+        customer = {k: v for k, v in configured.items() if k != "products"}
+        customer.update(prefix=prefix, active=True, schema_version=2)
+        work.put("customers", body.customer_id, {**(existing or {}), **customer})
+        channel = {**pos_catalogue.COMPANY, "group": "direct", "commission_bps": 0}
+        branch, warehouse = {}, None
+    else:
+        if not body.branch_id:
+            raise HTTPException(422, "Select a branch for a legacy sales channel")
+        channel, branch, warehouse = scoped(work, body.channel_id, body.branch_id)
+        customer = work.read("customers", body.customer_id, active=True) if body.customer_id else None
+    if channel["group"] == "wholesale" and not customer:
+        raise HTTPException(422, "Wholesale invoices require a customer/company")
+    counter_id = f"customer:{body.customer_id}" if customer else "shared-pos"
+    counter = work.read("invoice_counters", counter_id, required=False) or {}
+    prefix = customer.get("prefix") if customer else "POS"
+    if customer:
+        if not prefix or not isinstance(prefix, str):
+            raise HTTPException(409, "Save the customer/company record to generate its invoice prefix before selling")
+        reserved = {"customer_id": body.customer_id} if simple else work.read("invoice_prefixes", prefix, required=False)
+        if not reserved or reserved.get("customer_id") != body.customer_id:
+            raise HTTPException(409, "Customer prefix reservation needs repair; save the customer/company record before selling")
+    external_key = key(body.channel_id, body.branch_id, body.external_ref) if body.external_ref else None
+    if external_key and work.read("external_orders", external_key, required=False):
+        raise HTTPException(409, "This platform order reference is already invoiced")
+    value = int(counter.get("last_value", 0)) + 1
+    number = f"{prefix}#{value:02d}" if customer else f"POS-{value:05d}"
+    lines = []
+    for item in body.items:
+        if simple:
+            product = next((row for row in configured["products"] if row["id"] == item.product_id), None)
+            if not product:
+                raise HTTPException(422, "Product is not on this customer's bill catalogue")
+            unit = product["sale_price_fils"]
+        else:
+            product = work.read("products", item.product_id, active=True)
+            if product.get("kind") == "raw":
+                raise HTTPException(422, "Raw materials must be produced before POS sale")
+            channels = product.get("channel_ids") or ([product["channel_id"]] if product.get("channel_id") else [])
+            if channels and body.channel_id not in channels:
+                raise HTTPException(422, "Product is unavailable in this channel")
+            if product.get("branch_ids") and body.branch_id not in product["branch_ids"]:
+                raise HTTPException(422, "Product is unavailable at this branch")
+            unit = price(work, item.product_id, product, body.customer_id, body.channel_id)
+        if item.expected_price_fils is not None and unit != item.expected_price_fils:
+            raise HTTPException(409, "Product price changed; review the pending sale")
+        # Inventory is suspended for the current register. Preserve the legacy
+        # stock path for existing records and the eventual inventory rollout.
+        cost = 0 if simple else work.stock(warehouse, item.product_id, -item.qty_milli, "sale")
+        lines.append({"product_id": item.product_id, "name_en": product["name_en"],
+                      "name_ar": product.get("name_ar", ""), "barcode": product["barcode"],
+                      "unit": product.get("unit", "pcs"), "qty_milli": item.qty_milli,
+                      "unit_price_fils": unit, "gross_fils": d.rounded_ratio(unit * item.qty_milli, 1000),
+                      "cost_fils": cost})
+    subtotal = sum(line["gross_fils"] for line in lines)
+    # Discounts apply only when explicitly included in the sale request.
+    discount = d.rounded_ratio(subtotal * body.discount_bps, 10000) if body.discount_type == "percent" else body.discount_fils
+    if discount > subtotal:
+        raise HTTPException(422, "Discount cannot exceed subtotal")
+    total = subtotal - discount
+    if body.expected_total_fils is not None and total != body.expected_total_fils:
+        raise HTTPException(409, "Invoice total changed; review the pending sale")
+    if body.payment_method == "on_account":
+        account(work, body.customer_id, total)
+    for n, (line, share) in enumerate(zip(lines, d.allocate(discount, [line["gross_fils"] for line in lines]))):
+        line.update(discount_fils=share, total_fils=line["gross_fils"] - share)
+        work.put(f"invoices/{work.id}/lines", f"{n:03d}", line)
+    commission = d.rounded_ratio(total * int(channel.get("commission_bps", 0)), 10000)
+    record = {
+        "number": number, "prefix": prefix, "sequence": value, "status": "active",
+        "channel_id": body.channel_id, "branch_id": body.branch_id, "customer_id": body.customer_id,
+        "warehouse_id": warehouse, "group": channel["group"], "inventory_tracked": not simple,
+        "company_name_en": "Anncy Flowers", "company_name_ar": "أنسي للزهور",
+        "platform": channel.get("name_en") if channel["group"] == "online" else None,
+        "channel_name_en": channel["name_en"], "channel_name_ar": channel.get("name_ar", ""),
+        "branch_name_en": branch.get("name_en", ""), "branch_name_ar": branch.get("name_ar", ""),
+        "customer_name_en": customer["name_en"] if customer else "",
+        "customer_name_ar": customer.get("name_ar", "") if customer else "",
+        "lines": lines, "subtotal_fils": subtotal, "discount_fils": discount, "total_fils": total,
+        "cost_fils": sum(line["cost_fils"] for line in lines), "commission_fils": commission,
+        "discount_type": body.discount_type, "discount_bps": body.discount_bps,
+        "payment_method": body.payment_method, "po_number": body.po_number, "external_ref": body.external_ref, "local_ref": body.local_ref,
+        "tax_enabled": False,
+    }
+    work.source("invoices", record)
+    work.put("invoice_state", work.id, {"cancelled": False, "returned": {}, "refund_fils": 0})
+    work.put("invoice_counters", counter_id, {"last_value": value})
+    if external_key:
+        work.put("external_orders", external_key, {"invoice_id": work.id})
+    return {"id": work.id, "number": number, "total_fils": total, "channel_id": body.channel_id,
+            "branch_id": body.branch_id, "channel_name": channel["name_en"], "branch_name": branch.get("name_en", "")}
+
+
+def invoice_payment_view(invoice, state):
+    """Expose the corrected payment status without changing the issued source."""
+    original = invoice.get("payment_method")
+    correction = state.get("payment_correction")
+    return {"payment_method": "on_account" if correction else original,
+            "original_payment_method": original, "payment_correction": correction}
+
+
+def mark_unpaid(invoice_id):
+    def run(work: Work, body: d.MarkUnpaid):
+        invoice = work.read("invoices", invoice_id)
+        if not can_use(work.actor, invoice.get("channel_id"), invoice.get("branch_id")):
+            raise HTTPException(403, "No access to this invoice")
+        if (invoice.get("schema_version") != 2 or invoice.get("inventory_tracked") is not False
+                or invoice.get("channel_id") != pos_catalogue.CHANNEL_ID
+                or not pos_catalogue.customer(invoice.get("customer_id"), db=work.db)):
+            raise HTTPException(409, "Only current company invoices support this payment correction")
+        state = work.read("invoice_state", invoice_id)
+        if state.get("cancelled") or invoice.get("status", "active") != "active":
+            raise HTTPException(409, "Only active invoices can be marked unpaid")
+        if state.get("payment_correction") or invoice.get("payment_method") not in {"cash", "bank_transfer", "cheque"}:
+            raise HTTPException(409, "This invoice is already unpaid or has a payment correction")
+        total = invoice.get("total_fils")
+        if type(total) is not int or total < 0:
+            raise HTTPException(409, "Invoice has an invalid total; review it before correcting payment")
+        if body.expected_total_fils is not None and body.expected_total_fils != total:
+            raise HTTPException(409, "Invoice total changed; reload the invoice before correcting payment")
+        reference = f'REV / POS / {invoice["number"]}'
+        correction = {
+            "invoice_id": invoice_id, "customer_id": invoice["customer_id"], "number": invoice["number"],
+            "total_fils": total, "original_payment_method": invoice["payment_method"],
+            "payment_method": "on_account", "reference": reference, "reason": body.reason,
+        }
+        source = work.source("invoice_payment_corrections", correction)
+        projection = {"id": work.id, **source}
+        balance = account(work, invoice["customer_id"], total)
+        work.put("invoice_state", invoice_id, {**state, "payment_correction": projection})
+        return {"id": invoice_id, "number": invoice["number"], "customer_id": invoice["customer_id"],
+                "total_fils": total, "payment_method": "on_account", "original_payment_method": invoice["payment_method"],
+                "correction_id": work.id, "payment_correction": projection, "balance_fils": balance}
+    return run
+
+
+def cancellation(invoice_id):
+    def run(work: Work, body: d.Cancel):
+        invoice = work.read("invoices", invoice_id)
+        if invoice.get("schema_version") != 2:
+            raise HTTPException(409, "Legacy invoice requires migration/review")
+        state = work.read("invoice_state", invoice_id)
+        if not can_use(work.actor, invoice["channel_id"], invoice["branch_id"]):
+            raise HTTPException(403, "No access to this invoice")
+        if state["cancelled"] or state.get("returned"):
+            raise HTTPException(409, "Invoice already cancelled or has returns")
+        if invoice.get("inventory_tracked", True):
+            for line in invoice["lines"]:
+                work.stock(invoice["warehouse_id"], line["product_id"], line["qty_milli"], "cancellation", line["cost_fils"])
+        payment_method = invoice_payment_view(invoice, state)["payment_method"]
+        if payment_method == "on_account":
+            account(work, invoice["customer_id"], -invoice["total_fils"])
+        work.source("cancellations", {**{k: invoice[k] for k in (
+            "number", "channel_id", "branch_id", "group", "subtotal_fils", "discount_fils", "total_fils", "cost_fils", "commission_fils")},
+            "invoice_id": invoice_id, "customer_id": invoice.get("customer_id"), "reason": body.reason,
+            "payment_method": payment_method}, invoice_id)
+        work.put("invoice_state", invoice_id, {**state, "cancelled": True})
+        return {"id": invoice_id, "number": invoice["number"], "status": "cancelled"}
+    return run
+
+
+def production(work: Work, body: d.Produce):
+    work.warehouse(body.warehouse_id)
+    product = work.read("products", body.product_id, active=True)
+    bom = work.read("boms", body.product_id)
+    if product.get("kind") != "finished":
+        raise HTTPException(422, "Production output must be a finished product")
+    cost = 0
+    for component in bom["components"]:
+        material = work.read("products", component["material_id"], active=True)
+        if material.get("kind") != "raw":
+            raise HTTPException(422, "BOM components must be raw materials")
+        exact = component["qty_milli"] * body.qty_milli
+        if exact % 1000:
+            raise HTTPException(422, "Production component quantity exceeds thousandth precision")
+        cost += work.stock(body.warehouse_id, component["material_id"], -(exact // 1000), "production_consumption")
+    work.stock(body.warehouse_id, body.product_id, body.qty_milli, "production_output", cost)
+    work.source("production_batches", {**body.model_dump(), "recipe": bom, "cost_fils": cost})
+    return {"id": work.id, "cost_fils": cost}
+
+
+def adjustment(work: Work, body: d.Adjustment, damaged=False):
+    work.warehouse(body.warehouse_id)
+    work.read("products", body.product_id, active=True)
+    if damaged and body.delta_milli >= 0:
+        raise HTTPException(422, "Damage must remove available stock")
+    value = d.rounded_ratio(body.unit_cost_fils * max(body.delta_milli, 0), 1000)
+    cost = work.stock(body.warehouse_id, body.product_id, body.delta_milli, "damage" if damaged else "adjustment", value)
+    work.source("damaged_stock" if damaged else "adjustments", {**body.model_dump(), "cost_fils": cost})
+    return {"id": work.id, "cost_fils": cost}
+
+
+def transfer(work: Work, body: d.Transfer):
+    if body.from_warehouse_id == body.to_warehouse_id:
+        raise HTTPException(422, "Select different warehouses")
+    for warehouse in (body.from_warehouse_id, body.to_warehouse_id):
+        work.warehouse(warehouse)
+    work.read("products", body.product_id, active=True)
+    cost = work.stock(body.from_warehouse_id, body.product_id, -body.qty_milli, "transfer_out")
+    work.stock(body.to_warehouse_id, body.product_id, body.qty_milli, "transfer_in", cost)
+    work.source("transfers", {**body.model_dump(), "cost_fils": cost})
+    return {"id": work.id}
+
+
+def returned(work: Work, body: d.Return):
+    invoice = work.read("invoices", body.invoice_id)
+    if invoice.get("schema_version") != 2:
+        raise HTTPException(409, "Legacy invoice requires migration/review")
+    state = work.read("invoice_state", body.invoice_id)
+    simple = invoice.get("inventory_tracked") is False
+    if body.customer_id and body.customer_id != invoice.get("customer_id"):
+        raise HTTPException(422, "Invoice does not belong to the selected company")
+    if simple:
+        if body.branch_id is not None:
+            raise HTTPException(422, "This invoice does not use branches")
+        if not invoice.get("customer_id"):
+            raise HTTPException(409, "Invoice has no company account to credit")
+        if body.qty_milli % 1000:
+            raise HTTPException(422, "Return whole units for this invoice")
+        warehouse = None
+    else:
+        _, _, warehouse = scoped(work, invoice["channel_id"], body.branch_id or invoice["branch_id"])
+    if not can_use(work.actor, invoice["channel_id"], invoice["branch_id"]):
+        raise HTTPException(403, "No access to original invoice")
+    if state["cancelled"]:
+        raise HTTPException(409, "Cannot return a cancelled invoice")
+    from datetime import timedelta
+    today = (work.now + timedelta(hours=3)).date()
+    return_date = body.date or today
+    if body.date and return_date > today:
+        raise HTTPException(422, "Record goods returns on their actual date, not a future date")
+    invoice_stamp = invoice["created_at"]
+    if isinstance(invoice_stamp, str):
+        invoice_stamp = datetime.fromisoformat(invoice_stamp.replace("Z", "+00:00"))
+    if invoice_stamp.tzinfo is None:
+        invoice_stamp = invoice_stamp.replace(tzinfo=timezone.utc)
+    if simple and return_date < (invoice_stamp + timedelta(hours=3)).date():
+        raise HTTPException(422, "Return date cannot be before the invoice date")
+    line = next((line for line in invoice["lines"] if line["product_id"] == body.product_id), None)
+    if not line:
+        raise HTTPException(422, "Product is not on the original invoice")
+    prior = state.get("returned", {}).get(body.product_id, {"qty_milli": 0, "refund_fils": 0, "cost_fils": 0, "commission_fils": 0})
+    qty = prior["qty_milli"] + body.qty_milli
+    if qty > line["qty_milli"]:
+        raise HTTPException(409, "Return quantity exceeds the unreturned invoice quantity")
+    # Cumulative rounding prevents many tiny returns from creating extra fils.
+    refund_total = d.rounded_ratio(line["total_fils"] * qty, line["qty_milli"])
+    cost_total = d.rounded_ratio(line["cost_fils"] * qty, line["qty_milli"])
+    refund, cost = refund_total - prior["refund_fils"], cost_total - prior["cost_fils"]
+    if simple or invoice.get("payment_method") == "on_account":
+        account(work, invoice["customer_id"], -refund)
+    # Commission is conservatively retained until platform settlement confirms a reversal.
+    if body.condition == "good" and not simple:
+        work.stock(warehouse, body.product_id, body.qty_milli, "return_good", cost)
+    number = f'RET-{work.id[:12].upper()}'
+    record = {**body.model_dump(mode="json"), "channel_id": invoice["channel_id"], "warehouse_id": warehouse,
+              "customer_id": invoice.get("customer_id"),
+              "group": invoice["group"], "invoice_number": invoice["number"], "name_en": line["name_en"],
+              "name_ar": line.get("name_ar", ""), "barcode": line.get("barcode", ""),
+              "number": number, "refund_fils": refund, "cost_fils": cost, "at": work.now}
+    if simple:
+        record.update(date=return_date.isoformat(), settlement="account_credit", inventory_tracked=False)
+    work.source("returns", record)
+    if body.condition == "damaged" and not simple:
+        # Already removed by sale; do not deduct sellable stock a second time.
+        work.source("damaged_stock", {**record, "from_return": True})
+    work.put("invoice_state", body.invoice_id, {**state,
+        "returned": {**state.get("returned", {}), body.product_id: {
+            "qty_milli": qty, "refund_fils": refund_total, "cost_fils": cost_total}},
+        "refund_fils": state.get("refund_fils", 0) + refund})
+    return {"id": work.id, "number": number, "refund_fils": refund,
+            "customer_id": invoice.get("customer_id"), **({"settlement": "account_credit"} if simple else {})}
+
+
+def company_return(work: Work, body: d.CompanyReturn):
+    """Credit the oldest eligible sale units without requiring an invoice picker."""
+    from .return_allocation import candidates, available_line, KUWAIT
+    if body.date > work.now.astimezone(KUWAIT).date():
+        raise HTTPException(422, "Record goods returns on their actual date, not a future date")
+    remaining = body.qty_milli
+    plan = []
+    for candidate in candidates(work.db, body.customer_id, body.date, actor=work.actor, work=work):
+        line = next((row for row in candidate["invoice"].get("lines", [])
+                     if row.get("product_id") == body.product_id), None)
+        if not line:
+            continue
+        available = available_line(line, candidate["state"])
+        take = min(remaining, available["remaining_milli"])
+        if not take:
+            continue
+        quantity = available["returned_qty_milli"] + take
+        refund_total = d.rounded_ratio(line["total_fils"] * quantity, line["qty_milli"])
+        refund = refund_total - available["returned_refund_fils"]
+        cost = line.get("cost_fils", 0)
+        if type(cost) is not int or cost < 0:
+            raise HTTPException(409, "Invoice cost needs review before returning goods")
+        prior = candidate["state"].get("returned", {}).get(body.product_id, {})
+        cost_total = d.rounded_ratio(cost * quantity, line["qty_milli"])
+        prior_cost = prior.get("cost_fils", 0)
+        if type(prior_cost) is not int or not 0 <= prior_cost <= cost_total:
+            raise HTTPException(409, "Invoice return cost needs review before returning goods")
+        plan.append({**candidate, "line": line, "qty_milli": take, "quantity": quantity,
+                     "refund_fils": refund, "refund_total": refund_total,
+                     "cost_fils": cost_total - prior_cost, "cost_total": cost_total})
+        remaining -= take
+        if not remaining:
+            break
+    if remaining:
+        raise HTTPException(409, "Return quantity exceeds this company's remaining sold quantity for the selected date")
+    if len(plan) > 200:
+        raise HTTPException(422, "This return spans too many sales; split the returned quantity")
+    total = sum(row["refund_fils"] for row in plan)
+    if body.expected_refund_fils is not None and total != body.expected_refund_fils:
+        raise HTTPException(409, "Return credit changed; refresh the products before recording this return")
+    number = f'RET-{work.id[:12].upper()}'
+    allocations = []
+    for index, row in enumerate(plan):
+        invoice, state, line = row["invoice"], row["state"], row["line"]
+        ident = f'{work.id}-{index:03d}'
+        record = {"customer_id": body.customer_id, "invoice_id": row["id"], "product_id": body.product_id,
+                  "qty_milli": row["qty_milli"], "condition": body.condition, "date": body.date.isoformat(),
+                  "reason": body.reason, "channel_id": invoice["channel_id"], "branch_id": None,
+                  "warehouse_id": None, "group": invoice["group"], "invoice_number": invoice["number"],
+                  "name_en": line["name_en"], "name_ar": line.get("name_ar", ""), "barcode": line.get("barcode", ""),
+                  "number": number, "refund_fils": row["refund_fils"], "cost_fils": row["cost_fils"],
+                  "settlement": "account_credit", "inventory_tracked": False, "at": work.now,
+                  "return_group_id": work.id, "automatic_allocation": True,
+                  "invoice_reference": body.invoice_reference}
+        work.source("returns", record, ident)
+        work.put("invoice_state", row["id"], {**state,
+            "returned": {**state.get("returned", {}), body.product_id: {
+                "qty_milli": row["quantity"], "refund_fils": row["refund_total"], "cost_fils": row["cost_total"]}},
+            "refund_fils": state.get("refund_fils", 0) + row["refund_fils"]})
+        allocations.append({"return_id": ident, "invoice_id": row["id"], "invoice_number": invoice["number"],
+                            "qty_milli": row["qty_milli"], "refund_fils": row["refund_fils"]})
+    balance = account(work, body.customer_id, -total)
+    result = {"id": work.id, "number": number, "customer_id": body.customer_id,
+              "product_id": body.product_id, "qty_milli": body.qty_milli, "refund_fils": total,
+              "settlement": "account_credit", "balance_fils": balance, "allocations": allocations,
+              "invoice_reference": body.invoice_reference}
+    work.source("company_returns", {**body.model_dump(mode="json"), **result})
+    return result
+
+
+def unlinked_return(work: Work, body: d.UnlinkedReturn):
+    channel, _, warehouse = scoped(work, body.channel_id, body.branch_id)
+    product = work.read("products", body.product_id, active=True)
+    cost = d.rounded_ratio(body.unit_cost_fils * body.qty_milli, 1000)
+    if body.condition == "good":
+        work.stock(warehouse, body.product_id, body.qty_milli, "unlinked_return_good", cost)
+    record = {**body.model_dump(), "group": channel["group"], "warehouse_id": warehouse,
+              "name_en": product["name_en"], "cost_fils": cost, "at": work.now,
+              "unlinked": True, "cost_is_manual_estimate": True}
+    work.source("returns", record)
+    if body.condition == "damaged":
+        work.source("damaged_stock", {**record, "from_return": True})
+    return {"id": work.id, "refund_fils": body.refund_fils, "unlinked": True}
+
+
+def purchase(work: Work, body: d.Purchase):
+    work.read("suppliers", body.supplier_id, active=True)
+    work.warehouse(body.warehouse_id)
+    reference_key = key(body.supplier_id, body.supplier_reference)
+    if work.read("supplier_references", reference_key, required=False):
+        raise HTTPException(409, "Supplier invoice reference is already received")
+    balance = work.read("supplier_balances", body.supplier_id, required=False) or {"outstanding_fils": 0}
+    lines = []
+    for item in body.items:
+        product = work.read("products", item.product_id, active=True)
+        cost = d.rounded_ratio(item.unit_cost_fils * item.qty_milli, 1000)
+        work.stock(body.warehouse_id, item.product_id, item.qty_milli, "purchase", cost)
+        lines.append({**item.model_dump(), "name_en": product["name_en"], "total_fils": cost})
+    total = sum(line["total_fils"] for line in lines)
+    work.source("purchases", {**body.model_dump(mode="json", exclude={"items"}), "lines": lines, "amount_fils": total})
+    work.put("supplier_balances", body.supplier_id, {"outstanding_fils": balance["outstanding_fils"] + total})
+    work.put("supplier_references", reference_key, {"purchase_id": work.id})
+    return {"id": work.id, "amount_fils": total}
+
+
+def supplier_payment(work: Work, body: d.SupplierPayment):
+    work.read("suppliers", body.supplier_id, active=True)
+    balance = work.read("supplier_balances", body.supplier_id, required=False) or {"outstanding_fils": 0}
+    if body.amount_fils > balance["outstanding_fils"]:
+        raise HTTPException(409, "Payment exceeds supplier outstanding balance")
+    work.source("supplier_payments", body.model_dump(mode="json"))
+    work.put("supplier_balances", body.supplier_id, {"outstanding_fils": balance["outstanding_fils"] - body.amount_fils})
+    return {"id": work.id}
+
+
+def expense_vendor(work: Work, body: d.ExpenseVendor):
+    name = normalized_name(body.name)
+    for vendor in DEFAULT_VENDORS:
+        if vendor["name"].casefold() == name.casefold():
+            return dict(vendor)
+    ident = key("expense-vendor", name.casefold())
+    existing = work.read("expense_vendors", ident, required=False)
+    if existing:
+        return {"id": ident, "name": existing["name"]}
+    work.source("expense_vendors", {"name": name}, ident)
+    return {"id": ident, "name": name}
+
+
+def expense(work: Work, body: d.Expense):
+    vendor = None
+    if body.vendor_id:
+        vendor = default_vendor(body.vendor_id) or work.read("expense_vendors", body.vendor_id)
+    if body.receipt_file_id:
+        file = work.read("file_metadata", body.receipt_file_id)
+        if file.get("uploaded_by") != work.actor["id"] or file.get("purpose") != "expense_receipt" or file.get("status") != "ready":
+            raise HTTPException(422, "Receipt must be your completed private expense upload")
+    work.source("expenses", {**body.model_dump(mode="json"), "vendor_name": vendor["name"] if vendor else ""})
+    return {"id": work.id}
+
+
+def customer_payment(work: Work, body: d.CustomerPayment):
+    if body.receipt_file_id:
+        file = work.read("file_metadata", body.receipt_file_id)
+        if file.get("uploaded_by") != work.actor["id"] or file.get("purpose") != "payment_receipt" or file.get("status") != "ready":
+            raise HTTPException(422, "Payment slip must be your completed private payment upload")
+    from datetime import timedelta
+    if body.date > (work.now + timedelta(hours=3)).date():
+        raise HTTPException(422, "Record customer payments on their actual date, not a future date")
+    existing_customer = work.read("customers", body.customer_id, required=False, active=True)
+    if existing_customer is None:
+        configured = pos_catalogue.customer(body.customer_id, db=work.db)
+        if not configured:
+            raise HTTPException(404, "Customer/company not found")
+        from .invoice_prefixes import reserve
+        prefix = reserve(work, body.customer_id, configured["name_en"], configured["prefix"], None)
+        work.put("customers", body.customer_id, {k: v for k, v in configured.items() if k != "products"} |
+                 {"prefix": prefix, "active": True, "schema_version": 2})
+    reference_key = key(body.customer_id, body.kind, body.reference.casefold())
+    if work.read("customer_payment_references", reference_key, required=False):
+        raise HTTPException(409, "This customer payment reference is already recorded")
+    current = work.read("customer_account_balances", body.customer_id, required=False) or {"balance_fils": 0}
+    if body.kind == "refund" and body.amount_fils > max(0, -current["balance_fils"]):
+        raise HTTPException(409, "Refund exceeds the customer's available credit balance")
+    balance = account(work, body.customer_id, body.amount_fils if body.kind == "refund" else -body.amount_fils)
+    work.source("customer_payments", body.model_dump(mode="json"))
+    work.put("customer_payment_references", reference_key, {"payment_id": work.id})
+    return {"id": work.id, "customer_id": body.customer_id, "kind": body.kind,
+            "amount_fils": body.amount_fils, "balance_fils": balance, "reference": body.reference}

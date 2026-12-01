@@ -1,0 +1,79 @@
+"""Create company-specific selling catalogues using the business transaction log."""
+from __future__ import annotations
+
+import unicodedata
+from typing import Annotated
+
+from fastapi import HTTPException
+from pydantic import Field, model_validator
+
+from .. import domain as d, pos_catalogue
+
+
+def normalized_name(value: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", value).casefold().split())
+
+
+class CompanyProduct(d.Input):
+    name_en: str = Field(min_length=1, max_length=150)
+    name_ar: str = Field(default="", max_length=150)
+    barcode: str = Field(default="", max_length=100)
+    sale_price_fils: d.Fils
+
+
+class CompanyCreate(d.Input):
+    name_en: str = Field(min_length=2, max_length=200)
+    name_ar: str = Field(default="", max_length=200)
+    prefix: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9]{0,11}$")] | None = None
+    products: list[CompanyProduct] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def unique_products(self):
+        names = [normalized_name(product.name_en) for product in self.products]
+        barcodes = [product.barcode for product in self.products if product.barcode]
+        if len(set(names)) != len(names):
+            raise ValueError("Combine duplicate product names in this company")
+        if len(set(barcodes)) != len(barcodes):
+            raise ValueError("Product barcodes must be unique within this company")
+        return self
+
+
+def create_company(work, body: CompanyCreate):
+    from .ledger import key
+    from .invoice_prefixes import available, company_initials, reserve
+
+    name = normalized_name(body.name_en)
+    if any(normalized_name(row["name_en"]) == name for row in pos_catalogue.CUSTOMERS):
+        raise HTTPException(409, "A company with this name already exists")
+    name_key = key(name)
+    if work.read("pos_company_names", name_key, required=False):
+        raise HTTPException(409, "A company with this name already exists")
+    # Protect existing customer records predating the current company catalogue.
+    existing_names = work.tx.get(work.db.collection("customers").where("name_en", "==", body.name_en).limit(1))
+    if any(existing_names):
+        raise HTTPException(409, "A company with this name already exists")
+
+    ident = f"anncy-company-{work.id[:24]}"
+    if work.read("customers", ident, required=False) or work.read("pos_company_catalogues", ident, required=False):
+        raise HTTPException(409, "Company identifier already exists; reload and retry")
+    reserved = {row["prefix"] for row in pos_catalogue.CUSTOMERS} | {"POS"}
+    if body.prefix:
+        prefix = body.prefix.upper()
+        if prefix in reserved:
+            raise HTTPException(409, "Prefix is reserved by another company")
+    else:
+        base = company_initials(body.name_en)
+        prefix = next((candidate for number in range(1, 101)
+                       if (candidate := base if number == 1 else f"{base}{number}") not in reserved
+                       and available(work, candidate, ident)), None)
+        if not prefix:
+            raise HTTPException(409, "Could not allocate a company prefix; enter a unique prefix")
+    prefix = reserve(work, ident, body.name_en, prefix, None)
+    products = [{"id": f"{ident}-p{index + 1:03d}", **product.model_dump(), "unit": "piece"}
+                for index, product in enumerate(body.products)]
+    company = {"name_en": body.name_en, "name_ar": body.name_ar, "prefix": prefix,
+               "products": products, "discount_bps": 0, "active": True, "channel_id": pos_catalogue.CHANNEL_ID}
+    work.source("pos_company_catalogues", company, ident)
+    work.source("customers", {field: value for field, value in company.items() if field != "products"}, ident)
+    work.put("pos_company_names", name_key, {"customer_id": ident, "name_en": body.name_en})
+    return {"id": ident, **company}

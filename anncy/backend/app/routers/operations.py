@@ -1,0 +1,199 @@
+"""MVP business API. Prototype write routers are intentionally not mounted."""
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta, timezone
+from typing import Annotated
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
+
+from .. import domain as d
+from ..core import current_user, get_db
+from ..expense_vendors import DEFAULT_VENDORS
+from ..services import ledger as l
+
+router = APIRouter(tags=["business operations"])
+Key = Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=120)]
+
+
+@router.post("/invoices", status_code=201)
+def invoice(body: d.Sale, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute("invoice.create", body, user, idempotency_key, l.sale)
+
+
+@router.post("/invoices/{invoice_id}/cancel")
+def cancel(invoice_id: d.Id, body: d.Cancel, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute(f"invoice.cancel:{invoice_id}", body, user, idempotency_key, l.cancellation(invoice_id))
+
+
+@router.post("/invoices/{invoice_id}/mark-unpaid")
+def mark_unpaid(invoice_id: d.Id, body: d.MarkUnpaid, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute(f"invoice.mark-unpaid:{invoice_id}", body, user, idempotency_key, l.mark_unpaid(invoice_id))
+
+
+def document(collection, ident):
+    snapshot = get_db().collection(collection).document(ident).get()
+    if not snapshot.exists:
+        raise HTTPException(404, "Record not found")
+    return {"id": snapshot.id, **snapshot.to_dict()}
+
+
+@router.get("/invoices/{invoice_id}")
+def invoice_detail(invoice_id: d.Id, user=Depends(current_user)):
+    invoice = document("invoices", invoice_id)
+    if not l.can_use(user, invoice["channel_id"], invoice["branch_id"]):
+        raise HTTPException(403, "No access to invoice")
+    state = document("invoice_state", invoice_id) if invoice.get("schema_version") == 2 else {}
+    return {**invoice, **l.invoice_payment_view(invoice, state), "state": state,
+            "status": "cancelled" if state.get("cancelled") else invoice.get("status", "active")}
+
+
+def dated_list(collection, start, end, limit, after, field="created_at", newest_first=False):
+    if (end - start).days > 366 or end < start:
+        raise HTTPException(422, "Select a valid range of at most 366 days")
+    start_value, end_value = start.isoformat(), (end + timedelta(days=1)).isoformat()
+    if field != "date":
+        kuwait = timezone(timedelta(hours=3))
+        start_value = datetime.combine(start, time.min, kuwait).astimezone(timezone.utc)
+        end_value = datetime.combine(end + timedelta(days=1), time.min, kuwait).astimezone(timezone.utc)
+    direction = "DESCENDING" if newest_first else "ASCENDING"
+    query = get_db().collection(collection).where(field, ">=", start_value).where(field, "<", end_value).order_by(field, direction=direction).order_by("__name__", direction=direction)
+    if after:
+        cursor = get_db().collection(collection).document(after).get()
+        if not cursor.exists:
+            raise HTTPException(422, "Invalid cursor")
+        query = query.start_after(cursor)
+    snapshots = list(query.limit(limit + 1).stream())
+    records = [{"id": row.id, **row.to_dict()} for row in snapshots[:limit]]
+    return {"items": records, "next_cursor": records[-1]["id"] if len(snapshots) > limit else None}
+
+
+@router.get("/invoices")
+def invoices(start: date, end: date, limit: int = Query(100, ge=1, le=200), after: d.Id | None = None, newest_first: bool = False, user=Depends(current_user)):
+    result = dated_list("invoices", start, end, limit, after, newest_first=newest_first)
+    visible = []
+    for record in result["items"]:
+        if l.can_use(user, record["channel_id"], record["branch_id"]):
+            state = get_db().collection("invoice_state").document(record["id"]).get().to_dict() or {}
+            visible.append({**record, **l.invoice_payment_view(record, state),
+                            "status": "cancelled" if state.get("cancelled") else record.get("status", "active")})
+    return {**result, "items": visible}
+
+
+@router.post("/inventory/produce", status_code=201)
+def produce(body: d.Produce, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute("inventory.produce", body, user, idempotency_key, l.production)
+
+
+@router.post("/inventory/adjust", status_code=201)
+def adjust(body: d.Adjustment, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute("inventory.adjust", body, user, idempotency_key, l.adjustment)
+
+
+@router.post("/inventory/damage", status_code=201)
+def damage(body: d.Adjustment, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute("inventory.damage", body, user, idempotency_key, lambda work, value: l.adjustment(work, value, damaged=True))
+
+
+@router.post("/inventory/transfer", status_code=201)
+def transfer(body: d.Transfer, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute("inventory.transfer", body, user, idempotency_key, l.transfer)
+
+
+@router.get("/inventory/balances")
+def balances(warehouse_id: d.Id, user=Depends(current_user)):
+    del user
+    # Bounded rather than silently truncated: larger warehouses require paging.
+    records = list(get_db().collection("inventory_balances").where("warehouse_id", "==", warehouse_id).limit(1001).stream())
+    if len(records) > 1000:
+        raise HTTPException(422, "Warehouse exceeds MVP balance page; use complete data export")
+    return [{"id": row.id, **row.to_dict()} for row in records]
+
+
+@router.get("/inventory/moves")
+def moves(warehouse_id: d.Id, product_id: d.Id, user=Depends(current_user)):
+    del user
+    query = get_db().collection("inventory_moves").where("warehouse_id", "==", warehouse_id).where("product_id", "==", product_id).order_by("at", direction="DESCENDING").limit(200)
+    return [{"id": row.id, **row.to_dict()} for row in query.stream()]
+
+
+@router.post("/returns", status_code=201)
+def returned(body: d.Return, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute("return.create", body, user, idempotency_key, l.returned)
+
+
+@router.post("/purchases", status_code=201)
+def purchase(body: d.Purchase, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute("purchase.receive", body, user, idempotency_key, l.purchase)
+
+
+@router.post("/returns/unlinked", status_code=201)
+def unlinked_return(body: d.UnlinkedReturn, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute("return.unlinked", body, user, idempotency_key, l.unlinked_return)
+
+
+@router.post("/supplier-payments", status_code=201)
+def supplier_payment(body: d.SupplierPayment, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute("supplier.pay", body, user, idempotency_key, l.supplier_payment)
+
+
+@router.post("/expenses", status_code=201)
+def expense(body: d.Expense, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute("expense.create", body, user, idempotency_key, l.expense)
+
+
+@router.get("/expense-vendors")
+def expense_vendors(user=Depends(current_user)):
+    del user
+    snapshots = list(get_db().collection("expense_vendors").limit(1001).stream())
+    if len(snapshots) > 1000:
+        raise HTTPException(422, "Vendor catalogue exceeds 1000 custom vendors")
+    custom = [{"id": row.id, "name": row.to_dict()["name"]} for row in snapshots]
+    return [dict(vendor) for vendor in DEFAULT_VENDORS] + sorted(custom, key=lambda row: row["name"].casefold())
+
+
+@router.post("/expense-vendors", status_code=201)
+def add_expense_vendor(body: d.ExpenseVendor, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute("expense-vendor.create", body, user, idempotency_key, l.expense_vendor)
+
+
+def expense_records(start, end, limit, after, vendor_id, category):
+    if (end - start).days > 366 or end < start:
+        raise HTTPException(422, "Select a valid range of at most 366 days")
+    # Reuse the date index: vendor/category filters and totals cover the entire
+    # bounded period, including records beyond the displayed page.
+    query = (get_db().collection("expenses").where("date", ">=", start.isoformat())
+             .where("date", "<", (end + timedelta(days=1)).isoformat())
+             .order_by("date").order_by("__name__"))
+    snapshots = list(query.limit(10001).stream())
+    if len(snapshots) > 10000:
+        raise HTTPException(422, "This period exceeds 10000 expenses; select a shorter date range")
+    matching = [{"id": row.id, **row.to_dict()} for row in snapshots]
+    if vendor_id:
+        matching = [row for row in matching if row.get("vendor_id") == vendor_id]
+    if category:
+        matching = [row for row in matching if row.get("category") == category]
+    summary = {"total_fils": sum(row["amount_fils"] for row in matching),
+               "count": len(matching), "category_count": len({row["category"] for row in matching})}
+    offset = 0
+    if after:
+        identifiers = [row["id"] for row in matching]
+        if after not in identifiers:
+            raise HTTPException(422, "Invalid cursor for the selected expense filters")
+        offset = identifiers.index(after) + 1
+    items = matching[offset:offset + limit]
+    return {"items": items, "next_cursor": items[-1]["id"] if offset + limit < len(matching) else None,
+            "summary": summary}
+
+
+@router.get("/records/{kind}")
+def records(kind: str, start: date, end: date, limit: int = Query(100, ge=1, le=200), after: d.Id | None = None,
+            vendor_id: d.Id | None = None, category: d.ExpenseCategory | None = None, user=Depends(current_user)):
+    del user
+    collections = {"returns": "returns", "purchases": "purchases", "expenses": "expenses",
+                   "supplier-payments": "supplier_payments", "production": "production_batches", "damage": "damaged_stock", "audit": "audit_logs"}
+    if kind not in collections:
+        raise HTTPException(404, "Unknown record type")
+    if kind == "expenses":
+        return expense_records(start, end, limit, after, vendor_id, category)
+    if vendor_id or category:
+        raise HTTPException(422, "Vendor and category filters apply to expenses only")
+    return dated_list(collections[kind], start, end, limit, after, "date" if kind in {"expenses", "purchases", "supplier-payments"} else "created_at")
