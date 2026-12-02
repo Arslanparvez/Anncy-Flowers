@@ -61,6 +61,11 @@ class MarkUnpaid(Input):
     expected_total_fils: Fils | None = None
 
 
+class InvoiceReceiptProof(Input):
+    file_id: Id
+    expected_file_id: Id | None = None
+
+
 class Produce(Input):
     warehouse_id: Id
     product_id: Id

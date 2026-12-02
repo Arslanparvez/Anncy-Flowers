@@ -42,8 +42,23 @@ def invoice_detail(invoice_id: d.Id, user=Depends(current_user)):
     if not l.can_use(user, invoice["channel_id"], invoice["branch_id"]):
         raise HTTPException(403, "No access to invoice")
     state = document("invoice_state", invoice_id) if invoice.get("schema_version") == 2 else {}
+    proof = get_db().collection("invoice_receipts").document(invoice_id).get()
     return {**invoice, **l.invoice_payment_view(invoice, state), "state": state,
+            "receipt_proof": proof.to_dict() if proof.exists else None,
             "status": "cancelled" if state.get("cancelled") else invoice.get("status", "active")}
+
+
+@router.post("/invoices/{invoice_id}/receipt-proof")
+def attach_invoice_receipt(invoice_id: d.Id, body: d.InvoiceReceiptProof, idempotency_key: Key,
+                           user=Depends(current_user)):
+    from ..services.invoice_receipts import attach
+    return l.execute(f"invoice.receipt-proof:{invoice_id}", body, user, idempotency_key, attach(invoice_id))
+
+
+@router.get("/invoices/{invoice_id}/receipt-proof/download-url")
+def invoice_receipt_download(invoice_id: d.Id, user=Depends(current_user)):
+    from ..services.invoice_receipts import download
+    return download(invoice_id, user)
 
 
 def dated_list(collection, start, end, limit, after, field="created_at", newest_first=False):

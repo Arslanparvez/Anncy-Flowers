@@ -22,13 +22,17 @@ class CompanyProduct(d.Input):
 
 
 class CompanyCreate(d.Input):
-    name_en: str = Field(min_length=2, max_length=200)
+    name_en: str = Field(default="", max_length=200)
     name_ar: str = Field(default="", max_length=200)
     prefix: Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9]{0,11}$")] | None = None
     products: list[CompanyProduct] = Field(min_length=1, max_length=100)
 
     @model_validator(mode="after")
     def unique_products(self):
+        if not self.name_en and not self.name_ar:
+            raise ValueError("Enter an English or Arabic company name")
+        if any(name and len(name) < 2 for name in (self.name_en, self.name_ar)):
+            raise ValueError("Company names must contain at least two characters")
         names = [normalized_name(product.name_en) for product in self.products]
         barcodes = [product.barcode for product in self.products if product.barcode]
         if len(set(names)) != len(names):

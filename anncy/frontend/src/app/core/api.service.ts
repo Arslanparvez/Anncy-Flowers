@@ -58,6 +58,10 @@ export class Api {
     const params = new URLSearchParams({ customer_id: customerId, start, end });
     return this.http.get(`${this.baseUrl}/exports/statement.xlsx?${params.toString()}`, { responseType: 'blob' });
   }
+  statementPdf(customerId: string, start: string, end: string, language: string) {
+    const params = new URLSearchParams({ customer_id: customerId, start, end, language });
+    return this.http.get(`${this.baseUrl}/exports/statement.pdf?${params.toString()}`, { responseType: 'blob' });
+  }
   branchReport(id: string, period: 'day' | 'week' | 'month' = 'day', day?: string) {
     const params = new URLSearchParams({ period });
     if (day) params.set('day', day);

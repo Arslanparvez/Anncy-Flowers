@@ -16,6 +16,7 @@ from ..core import BUCKET, get_db, get_r2_client
 from ..services import ledger
 
 _ALLOWED_TYPES = {
+    "invoice_receipt_proof": {"image/jpeg", "image/png", "image/webp"},
     "product_image": {"image/jpeg", "image/png", "image/webp"},
     "invoice_pdf": {"application/pdf"},
     "payment_receipt": {"application/pdf", "image/jpeg", "image/png", "image/webp"},
@@ -137,6 +138,7 @@ def create_download(
     actor: dict[str, Any],
     *,
     allow_linked_product_image: bool = False,
+    allow_linked_invoice_proof: bool = False,
 ) -> dict[str, Any]:
     snapshot = get_db().collection("file_metadata").document(file_id).get()
     if not snapshot.exists:
@@ -145,9 +147,10 @@ def create_download(
     if record.get("status") != "ready":
         raise HTTPException(status_code=409, detail="File is not available for download")
     linked_product_image = allow_linked_product_image and record.get("purpose") == "product_image"
+    linked_invoice_proof = allow_linked_invoice_proof and record.get("purpose") == "invoice_receipt_proof"
     if (record.get("uploaded_by") != actor["id"]
             and actor.get("role") not in ("owner", "accountant")
-            and not linked_product_image):
+            and not linked_product_image and not linked_invoice_proof):
         # Product-image access is permitted only after the products router has
         # verified that this ready file is linked to an in-scope product.
         raise HTTPException(status_code=403, detail="Not authorized to download this file")
@@ -155,7 +158,7 @@ def create_download(
         url = get_r2_client().generate_presigned_url(
             "get_object",
             Params={"Bucket": record["bucket"], "Key": record["object_key"],
-                    "ResponseContentDisposition": 'inline' if record.get("purpose") == "product_image" else 'attachment'},
+                    "ResponseContentDisposition": 'inline' if linked_invoice_proof or record.get("purpose") == "product_image" else 'attachment'},
             ExpiresIn=settings.r2_presign_ttl_seconds,
         )
     except (BotoCoreError, ClientError) as exc:

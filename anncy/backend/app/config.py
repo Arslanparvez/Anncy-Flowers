@@ -26,6 +26,7 @@ class Settings:
     r2_presign_ttl_seconds: int
     max_upload_bytes: int
     firebase_service_account_json: str | None = field(default=None, repr=False)
+    translation_models_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parents[1] / ".translation-models")
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -47,6 +48,7 @@ class Settings:
             r2_presign_ttl_seconds=ttl,
             max_upload_bytes=max_upload,
             firebase_service_account_json=os.getenv("FIREBASE_SERVICE_ACCOUNT_JSON"),
+            translation_models_dir=Path(os.getenv("TRANSLATION_MODELS_DIR", str(Path(__file__).resolve().parents[1] / ".translation-models"))),
         )
 
 

@@ -1,4 +1,5 @@
 .venv/
+.translation-models/
 __pycache__/
 .env
 .env.*

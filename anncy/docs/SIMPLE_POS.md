@@ -43,6 +43,63 @@ in the invoice transaction and rejects a cart with stale prices. New invoices us
 the updated prices; issued invoices, account balances and returns against those
 invoices retain the original sale amounts.
 
+## SOA PDF and stamped invoice photos
+
+**Download PDF** on Company SOA downloads the displayed company's loaded date
+range as an A4 PDF in the selected interface language. It uses server statement
+sources, integer-fils amounts, embedded Amiri fonts, Arabic shaping, repeated
+table headings and page numbers. It does not open the print dialog. The separate
+**Print** and **Export Excel** actions remain available. The authenticated
+`GET /exports/statement.pdf` takes `customer_id`, `start`, `end` and optional
+`language=en|ar`, and returns a private, non-cached attachment.
+
+On an invoice, use **Customer receipt proof** to upload an existing photo of the
+customer's stamped invoice. JPG, PNG and WebP are accepted, up to 10 MB in the UI.
+No stamp or invoice image is generated. The existing private R2 staging, signature
+validation and final-object promotion protect these uploads. A ready photo is
+linked with authenticated, idempotent `POST /invoices/{id}/receipt-proof` using
+`file_id` and `expected_file_id` (null for a first attachment). Invoice and account
+amounts remain unchanged. `invoice_receipts` holds the current photo and
+`invoice_receipt_history` retains attachment and replacement events.
+
+**View stamped invoice** appears on the corresponding SOA invoice entry. The
+invoice-scoped download endpoint verifies the viewer's access before issuing a
+short-lived private URL. Other files retain their existing uploader/admin checks.
+
+## Automatic bilingual company names
+
+Enter the company's English or Arabic name. The other field stays blank while
+typing. `POST /pos/companies` completes a missing name on the backend before
+the database transaction, saves both names to the customer and catalogue records,
+and returns the saved names. The company card displays both saved names.
+Entering both names keeps both values exactly as supplied. A committed creation
+can be retried even if name generation is later unavailable.
+
+Confirmed brand spellings take priority over model guesses. The reviewed glossary
+in `app/assets/company-name-glossary.json` includes **Go Digital → جو ديجيتال** in
+both directions, and the original Anncy customer names reuse their approved
+bilingual names. Other missing names use free CTranslate2 and SentencePiece libraries
+with the English/Arabic models from the official Argos Translate package index.
+Translation runs on the backend CPU; company names are not sent to an external
+translation service, and there are no translation API charges or API keys.
+
+After installing `requirements.txt`, run `python scripts/install_translation_models.py`
+once from `backend`. Both model directions are needed. The installer keeps the
+downloaded archives, model metadata and attribution files in the ignored
+`backend/.translation-models` directory. `TRANSLATION_MODELS_DIR` can point to a
+persistent model directory on another backend server. The models are loaded
+lazily and reused; repeated name conversions are cached. The Docker build installs
+the models into its image. Offline translation requires these model files on
+the API host; for a hosted deployment use the backend container or another host
+with persistent model storage rather than expecting the files in a Vercel Git import.
+
+If the models are missing, the form retains the entered name and supports manual
+entry of the other language. Translation failures cannot create a partial company.
+Preferred spellings can be provided explicitly in both name fields before saving.
+An unchanged source name is not accepted as an automatic translation. The
+suggestion must contain letters in the requested language; if no usable
+translation is available, the form asks for manual entry.
+
 ## Bill mapping used
 
 The confirmed customers are Trolley, Jamaya Al Multaa City and Madinat Saad Al

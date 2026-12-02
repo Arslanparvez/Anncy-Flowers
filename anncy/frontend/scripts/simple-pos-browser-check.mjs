@@ -1,11 +1,14 @@
 // Current company register: real browser, local demonstration API only.
 import { spawn } from 'node:child_process';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import assert from 'node:assert/strict';
 
 const uiOrigin=new URL(process.env.ANNCY_QA_URL||'http://127.0.0.1:4210').origin;
 const output=resolve('../.qa');await mkdir(output,{recursive:true});
+const documentChecks=process.env.ANNCY_QA_DOCUMENTS==='1';
+const offlineNames=process.env.ANNCY_QA_LOCAL_MODELS==='1';
+const downloadRoot=resolve(output,'soa-download-'+Date.now());await mkdir(downloadRoot,{recursive:true});
 const browser=spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',[
   '--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check',
   '--disable-background-networking','--disable-extensions','--remote-debugging-port=9224',
@@ -13,8 +16,8 @@ const browser=spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.ex
 ],{windowsHide:true,stdio:'ignore'});
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const headers={Authorization:'Bearer local-fictional-demo'};
-let socket,call,evaluate,loseSale=false,loseExpense=false,loseReceipt=false,loseReturn=false,loseCorrection=false,loseCompany=false,losePrice=false;
-const errors=[],requests=[],sales=[],expenses=[],receipts=[],returns=[],corrections=[],createdCompanies=[],priceUpdates=[];
+let socket,call,evaluate,loseSale=false,loseExpense=false,loseReceipt=false,loseReturn=false,loseCorrection=false,loseCompany=false,losePrice=false,loseProof=false;
+const errors=[],requests=[],sales=[],expenses=[],receipts=[],returns=[],corrections=[],createdCompanies=[],priceUpdates=[],proofUpdates=[];
 const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kuwait',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const monthStart=today.slice(0,7)+'-01';
 const receiptReference='QA-RECEIPT-'+Date.now();
@@ -36,12 +39,13 @@ try{
       const {requestId,request}=data.params;const path=new URL(request.url).pathname;
       const isCorrection=/^\/invoices\/[^/]+\/mark-unpaid$/.test(path);
       const isPrice=/^\/pos\/companies\/[^/]+\/prices$/.test(path);
-      if(request.method==='POST'&&(['/invoices','/expenses','/customer-payments','/returns','/company-returns','/pos/companies'].includes(path)||isCorrection||isPrice)){
+      const isProof=/^\/invoices\/[^/]+\/receipt-proof$/.test(path);
+      if(request.method==='POST'&&(['/invoices','/expenses','/customer-payments','/returns','/company-returns','/pos/companies'].includes(path)||isCorrection||isPrice||isProof)){
         const key=Object.entries(request.headers).find(([name])=>name.toLowerCase()==='idempotency-key')?.[1];
         const records={'/invoices':sales,'/expenses':expenses,'/customer-payments':receipts,'/returns':returns,'/company-returns':returns,'/pos/companies':createdCompanies};
-        (isCorrection?corrections:isPrice?priceUpdates:records[path]).push({body:request.postData,key});
-        if(path==='/invoices'&&loseSale||path==='/expenses'&&loseExpense||path==='/customer-payments'&&loseReceipt||(path==='/returns'||path==='/company-returns')&&loseReturn||path==='/pos/companies'&&loseCompany||isCorrection&&loseCorrection||isPrice&&losePrice){
-          if(isPrice)losePrice=false;else if(path==='/pos/companies')loseCompany=false;else if(isCorrection)loseCorrection=false;else if(path==='/invoices')loseSale=false;else if(path==='/expenses')loseExpense=false;else if(path==='/customer-payments')loseReceipt=false;else loseReturn=false;
+        (isProof?proofUpdates:isCorrection?corrections:isPrice?priceUpdates:records[path]).push({body:request.postData,key});
+        if(path==='/invoices'&&loseSale||path==='/expenses'&&loseExpense||path==='/customer-payments'&&loseReceipt||(path==='/returns'||path==='/company-returns')&&loseReturn||path==='/pos/companies'&&loseCompany||isCorrection&&loseCorrection||isPrice&&losePrice||isProof&&loseProof){
+          if(isProof)loseProof=false;else if(isPrice)losePrice=false;else if(path==='/pos/companies')loseCompany=false;else if(isCorrection)loseCorrection=false;else if(path==='/invoices')loseSale=false;else if(path==='/expenses')loseExpense=false;else if(path==='/customer-payments')loseReceipt=false;else loseReturn=false;
           const result=await fetch(request.url,{method:'POST',headers:{...headers,'Content-Type':'application/json','Idempotency-Key':key},body:request.postData});
           assert(result.ok,await result.text());
           await call('Fetch.fulfillRequest',{requestId,responseCode:503,responseHeaders:[{name:'Content-Type',value:'application/json'},{name:'Access-Control-Allow-Origin',value:uiOrigin}],body:Buffer.from(JSON.stringify({detail:'QA interrupted response after commit'})).toString('base64')});return;
@@ -82,6 +86,7 @@ try{
     assert.equal(state.profileNameLayout,'block','Profile name and company are running together');
   };
   await call('Runtime.enable');await call('Page.enable');await call('Network.enable');
+  await call('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloadRoot});
   await call('Fetch.enable',{patterns:[{urlPattern:'http://127.0.0.1:8010/*',requestStage:'Request'}]});
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false});
   await call('Page.navigate',{url:uiOrigin});
@@ -142,6 +147,26 @@ try{
   assert(!await evaluate(`document.querySelector('.invoice-footer').textContent.includes('Employee reference')||document.querySelector('.invoice-footer').textContent.includes('Invoice reference')`));
   await writeFile(resolve(output,'professional-ui-invoice.png'),Buffer.from((await call('Page.captureScreenshot',{captureBeyondViewport:true})).data,'base64'));
   const pdf=await call('Page.printToPDF',{printBackground:true,preferCSSPageSize:true});await writeFile(resolve(output,'simple-pos-invoice.pdf'),Buffer.from(pdf.data,'base64'));
+  assert(await evaluate(`!!document.querySelector('[name="invoice-receipt-photo"]')`),'Invoice is missing the stamped photo upload field');
+  if(documentChecks){
+    await call('DOM.enable');const document=await call('DOM.getDocument');
+    const fileInput=await call('DOM.querySelector',{nodeId:document.root.nodeId,selector:'[name="invoice-receipt-photo"]'});
+    loseProof=true;await call('DOM.setFileInputFiles',{nodeId:fileInput.nodeId,files:[resolve('public/branding/anncy-logo.jpg')]});
+    await wait(`document.body.innerText.includes('Retry saving proof')`,'receipt proof retry after committed response interruption');
+    assert(await evaluate(`document.querySelector('[name="invoice-receipt-photo"]').disabled`),'Unconfirmed proof must keep its original file');
+    await click('Retry saving proof');await wait(`document.body.innerText.includes('Stamped invoice saved as customer receipt proof.')`,'stamped photo saved');
+    assert.deepEqual(proofUpdates[0],proofUpdates[1],'Proof retry changed its file or key');
+    const confirmed=await(await fetch('http://127.0.0.1:8010'+invoicePath,{headers})).json();
+    assert(confirmed.receipt_proof?.file_id,'Uploaded photo was not linked to the invoice');
+    assert.deepEqual({...confirmed,receipt_proof:null},invoice,'Photo upload changed the issued invoice or balance state');
+    const privatePhoto=await(await fetch('http://127.0.0.1:8010'+invoicePath+'/receipt-proof/download-url',{headers})).json();
+    const image=await fetch(privatePhoto.download_url);assert(image.ok);assert((await image.arrayBuffer()).byteLength>0);
+    await writeFile(resolve(output,'invoice-receipt-proof.png'),Buffer.from((await call('Page.captureScreenshot',{captureBeyondViewport:true})).data,'base64'));
+    await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await sleep(200);
+    assert(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),'mobile invoice photo field overflow');
+    await writeFile(resolve(output,'invoice-receipt-proof-mobile.png'),Buffer.from((await call('Page.captureScreenshot',{captureBeyondViewport:true})).data,'base64'));
+    await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false});
+  }
   await nav('/invoices');await wait(`document.querySelectorAll('tbody tr').length>0`,'invoice journal');
   await assertDesktopShell();
   assert(!await evaluate(`Array.from(document.querySelectorAll('th')).some(th=>th.textContent.trim()==='Branch')`));
@@ -207,6 +232,11 @@ try{
   await wait(`document.querySelector('.soa-table')?.textContent.includes(${JSON.stringify(goodsReturnInvoice)})`,'entered invoice / bill number shown on SOA');
   assert(await evaluate(`!new RegExp('RET-[A-F0-9]{12}').test(document.querySelector('.soa-table').textContent)`),'SOA must use invoice / bill numbers for returns');
   assert(await evaluate(`document.querySelector('.soa-table')?.textContent.includes('9.000')`),'return credit is absent from company SOA');
+  if(documentChecks)assert(await evaluate(`!!document.querySelector('.soa-proof-view')`),'SOA is missing the saved stamped photo link');
+  await click('Download PDF');let downloadedPdf;
+  for(let attempt=0;attempt<150;attempt++){try{downloadedPdf=await readFile(resolve(downloadRoot,`ANNCY-SOA-SAA-${monthStart}-${today}.pdf`));if(downloadedPdf.subarray(0,5).toString()==='%PDF-')break;}catch{}await sleep(100);}
+  assert(downloadedPdf?.subarray(0,5).toString()==='%PDF-','SOA download icon did not save a PDF file');
+  await writeFile(resolve(output,'company-soa-downloaded.pdf'),downloadedPdf);
   await writeFile(resolve(output,'company-soa.png'),Buffer.from((await call('Page.captureScreenshot',{captureBeyondViewport:true})).data,'base64'));
   await writeFile(resolve(output,'company-soa.pdf'),Buffer.from((await call('Page.printToPDF',{printBackground:true,preferCSSPageSize:true})).data,'base64'));
   const exportResponse=await fetch('http://127.0.0.1:8010/exports/statement.xlsx?'+new URLSearchParams({customer_id:'anncy-saad',start:monthStart,end:today}),{headers});
@@ -325,7 +355,16 @@ try{
   await writeFile(resolve(output,'professional-ui-invoices-mobile.png'),Buffer.from((await call('Page.captureScreenshot',{captureBeyondViewport:true})).data,'base64'));
   await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false});
   await nav('/companies');await wait(`document.querySelector('[name="company-name"]')&&!document.querySelector('[name="company-name"]').disabled`,'company creation page');
-  const customName='QA Flower Company '+Date.now();await edit('company-name',customName);
+  if(documentChecks){
+    await edit('company-name','Go Digital');await evaluate(`document.querySelector('[name="company-name"]').dispatchEvent(new FocusEvent('blur'))`);await sleep(500);
+    assert.equal(await evaluate(`document.querySelector('[name="company-arabic"]').value`),'','English input must not populate the Arabic field');
+    await edit('company-name','');await edit('company-arabic','جو ديجيتال');await evaluate(`document.querySelector('[name="company-arabic"]').dispatchEvent(new FocusEvent('blur'))`);await sleep(500);
+    assert.equal(await evaluate(`document.querySelector('[name="company-name"]').value`),'','Arabic input must not populate the English field');
+    assert(!requests.includes('/pos/company-name-translation'),'Typing a company name made a translation request');
+    await edit('company-name','');await edit('company-arabic','');
+  }
+  const customName=offlineNames?'Go Digital':'QA Flower Company '+Date.now();await edit('company-name',customName);
+  if(!offlineNames)await edit('company-arabic','شركة الزهور التجريبية');
   await edit('company-product-name-0','Custom Rose Bouquet');await edit('company-product-price-0','2.345');await edit('company-product-barcode-0','QA-CUSTOM-ROSE');
   await evaluate(`document.querySelector('.company-add-product').click()`);await wait(`document.querySelector('[name="company-product-name-1"]')`,'second company product');
   await edit('company-product-name-1','Custom Lily');await edit('company-product-price-1','3.500');
@@ -335,6 +374,12 @@ try{
   assert.deepEqual(createdCompanies[0],createdCompanies[1],'Company retry changed its body or key');
   const configResponse=await fetch('http://127.0.0.1:8010/pos/configuration',{headers});assert(configResponse.ok);const config=await configResponse.json();
   const customCompanies=config.customers.filter(row=>row.name_en===customName);assert.equal(customCompanies.length,1,'Company retry duplicated the company');const custom=customCompanies[0];
+  if(offlineNames){
+    assert(!('name_ar' in JSON.parse(createdCompanies[0].body)),'The browser generated an Arabic name before saving');
+    assert.equal(custom.name_ar,'جو ديجيتال','Saved company does not have the confirmed Arabic brand name');
+    await wait(`document.querySelector('.company-saved-other-name')?.textContent.trim()==='جو ديجيتال'`,'saved Arabic name displayed from the API result');
+    await writeFile(resolve(output,'company-names-after-save.png'),Buffer.from((await call('Page.captureScreenshot',{captureBeyondViewport:true})).data,'base64'));
+  }
   assert.equal(custom.products.length,2);assert.equal(custom.products[0].sale_price_fils,2345);assert.equal(custom.products[1].sale_price_fils,3500);
   await writeFile(resolve(output,'companies.png'),Buffer.from((await call('Page.captureScreenshot',{captureBeyondViewport:true})).data,'base64'));
   await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await sleep(300);assert(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),'mobile companies overflow');
@@ -415,6 +460,8 @@ try{
   await writeFile(resolve(output,'simple-pos-arabic.png'),Buffer.from((await call('Page.captureScreenshot',{captureBeyondViewport:true})).data,'base64'));
   assert(!requests.some(path=>/^\/(inventory|branches|warehouses|channels|products|price-lists|suppliers)(\/|$)/.test(path)),'register fetched a suspended catalogue or inventory');
   assert.deepEqual(errors,[],'browser runtime errors');
+  process.stdout.write('PASS: SOA PDF download saves a real PDF file\n');
+  if(documentChecks)process.stdout.write('PASS: stamped invoice photo upload, committed retry, private viewing and SOA link\nPASS: name fields stay unchanged while typing; backend saves and displays bilingual names\n');
   process.stdout.write('PASS: shared shell stylesheet, desktop branding/profile layout and mobile drawer\nPASS: names-only product dropdown, separate customer prices and no automatic discount\nPASS: company sales default unpaid; explicit received cash and audited unpaid correction\nPASS: customer switching, quantity validation, bill total, invoice print/PDF\nPASS: committed sale, expense, receipt, return and unpaid correction retries without duplicates\nPASS: outstanding, receipts, goods returns and payment corrections reconcile with SOA\nPASS: new company/products/prices, catalogue retry deduplication, POS/accounts/payments and automatic goods returns\nPASS: expense records, mobile layout, Arabic RTL, no inventory/branch/warehouse requests\n');
 }catch(error){if(call)try{await writeFile(resolve(output,'simple-pos-failure.png'),Buffer.from((await call('Page.captureScreenshot',{captureBeyondViewport:true})).data,'base64'));}catch{}throw error;}
 finally{if(call)try{await call('Browser.close');}catch{}socket?.close();browser.kill();}

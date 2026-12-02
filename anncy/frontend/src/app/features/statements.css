@@ -1,4 +1,5 @@
 :host{display:block;min-width:0;font-size:14px}.report-panel{margin:0}small{font-size:12px;color:var(--muted)}p{font-size:13px;color:var(--muted);line-height:1.7}
+.statement-pdf-download{display:inline-flex;align-items:center;justify-content:center;gap:8px}.statement-pdf-download svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.soa-receipt-actions{margin-top:8px}.soa-proof-view,.soa-proof-upload{font-size:12px;line-height:1.6;color:#42654f}.soa-proof-view{padding:4px 0;min-height:30px;border:0;background:transparent;text-align:start}.soa-proof-upload{display:inline-block}
 .statement-actions,.overview-heading,.company-card-top,.selected-account-heading,.account-entry-heading,.account-entry-bottom{display:flex;align-items:center;justify-content:space-between;gap:14px}
 .statement-actions{flex-wrap:wrap;gap:9px}h2{font-size:17px;margin:0}button{white-space:normal}.overview-heading p,.selected-account-heading p,.account-entry-heading p{margin:5px 0 0}
 .account-totals,.company-accounts-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:20px 0}

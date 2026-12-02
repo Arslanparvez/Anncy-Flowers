@@ -1,0 +1,11 @@
+<section id="receipt-proof" class="report-panel receipt-proof no-print" aria-labelledby="receipt-proof-title" [attr.aria-busy]="uploading()||saving()">
+  <div class="proof-heading"><span class="proof-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h4l2-3h4l2 3h4v15H4V6Z"/><circle cx="12" cy="13" r="4"/></svg></span><div><h2 id="receipt-proof-title">{{i.text('Customer receipt proof','إثبات استلام العميل')}}</h2><p>{{i.text('Upload a photo of the invoice stamped by the customer as proof they received it.','ارفع صورة الفاتورة المختومة من العميل كإثبات لاستلامها.')}}</p></div></div>
+  @if(error()){<div class="report-error" role="alert">{{error()}}</div>}
+  @if(notice()){<div class="success-message" role="status">{{notice()}}</div>}
+  @if(current();as photo){<div class="proof-saved"><div><b>{{i.text('Stamped invoice attached','الفاتورة المختومة مرفقة')}}</b><span>{{photo.filename}}</span><small>{{i.text('Recorded','تم التسجيل')}} {{i.date(photo.created_at)}}</small></div><button class="ghost proof-view" type="button" (click)="view()">{{i.text('View photo','عرض الصورة')}}</button></div>}
+  <label class="proof-upload-label" [for]="'receipt-photo-'+invoiceId()">{{current()?i.text('Upload a replacement photo','رفع صورة بديلة'):i.text('Stamped invoice photo','صورة الفاتورة المختومة')}}</label>
+  <input [id]="'receipt-photo-'+invoiceId()" name="invoice-receipt-photo" type="file" accept="image/jpeg,image/png,image/webp" [disabled]="locked()" (change)="upload($event)" aria-describedby="receipt-photo-help">
+  <p id="receipt-photo-help" class="proof-help">{{i.text('JPG, PNG or WebP · up to 10 MB. The photo is linked to this invoice.','JPG أو PNG أو WebP · حتى 10 ميجابايت. ترتبط الصورة بهذه الفاتورة.')}}</p>
+  @if(uploading()||saving()){<p class="proof-progress" role="status">{{uploading()?i.text('Uploading photo…','جار رفع الصورة…'):i.text('Saving receipt proof…','جار حفظ إثبات الاستلام…')}} {{selectedName()}}</p>}
+  @if(pending()&&!saving()&&!uploading()){<div class="proof-retry"><p>{{i.text('The save is unconfirmed. Retry the same photo to confirm it.','لم يتم تأكيد الحفظ. أعد محاولة حفظ الصورة نفسها للتأكيد.')}}</p><button type="button" class="primary" (click)="saveProof()">{{i.text('Retry saving proof','إعادة محاولة حفظ الإثبات')}}</button></div>}
+</section>

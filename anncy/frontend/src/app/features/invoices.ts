@@ -6,10 +6,11 @@ import { Api } from '../core/api.service';
 import { I18n } from '../core/i18n.service';
 import { businessDate, formatQuantity } from '../core/money';
 import { apiError } from '../core/api-error';
+import { InvoiceReceiptProof } from './invoice-receipt-proof';
 
 @Component({
   selector:'app-invoices',
-  imports:[FormsModule,RouterLink],
+  imports:[FormsModule,RouterLink,InvoiceReceiptProof],
   styleUrl:'./invoices.css',
   template:`
 <div class="invoice-workspace">
@@ -58,6 +59,7 @@ import { apiError } from '../core/api-error';
     </div>
     <footer class="invoice-footer"><span>ANNCY FLOWERS</span><small>{{i.text('Kuwait · All amounts in Kuwaiti dinars','الكويت · جميع المبالغ بالدينار الكويتي')}}</small></footer>
   </article>
+  <app-invoice-receipt-proof [invoiceId]="inv.id" [proof]="inv.receipt_proof||null" />
   @if(canMarkUnpaid()||correctionPending()){<section class="report-panel unpaid-correction-panel no-print"><h2>{{i.text('Payment not received?','لم تُستلم الدفعة؟')}}</h2><p class="muted">{{i.text('This invoice was recorded as paid at checkout. If no payment was received, mark it unpaid to restore the amount due in Company SOA.','سُجلت هذه الفاتورة مدفوعة عند البيع. إذا لم تُستلم الدفعة، سجّلها غير مدفوعة لإعادة المبلغ المستحق إلى كشف حساب الشركة.')}}</p><form #unpaidForm="ngForm" (ngSubmit)="(unpaidForm.valid||correctionPending())&&markUnpaid()"><div class="scope-bar"><label>{{i.text('Correction reason','سبب التصحيح')}}<input name="unpaid-correction-reason" [(ngModel)]="correctionReason" minlength="3" maxlength="500" [disabled]="correctionLocked()||busy()||loading()" [placeholder]="i.text('Explain why the checkout payment was entered incorrectly','وضّح سبب تسجيل الدفعة بالخطأ')" required></label><button type="submit" class="primary" [disabled]="correctionSaving()||busy()||loading()||(!correctionPending()&&unpaidForm.invalid)">{{correctionSaving()?i.text('Saving correction…','جار حفظ التصحيح…'):correctionPending()?i.text('Retry unpaid correction','إعادة محاولة تصحيح عدم الدفع'):i.text('Mark as unpaid','تسجيل كغير مدفوع')}}</button></div></form><p class="muted">{{correctionPending()?i.text('The result is unconfirmed. Retry these original details to avoid a duplicate correction.','النتيجة غير مؤكدة. أعد المحاولة بالبيانات الأصلية لتجنب تكرار التصحيح.'):i.text('An audited correction will reverse the recorded checkout payment. Record the actual payment in Company SOA when it is received.','سيعكس تصحيح موثق دفعة البيع المسجلة. سجّل الدفعة الفعلية في كشف حساب الشركة عند استلامها.')}}</p></section>}
   @if(inv.status!=='cancelled'){<details class="invoice-cancel-panel no-print"><summary>{{i.text('Cancel this invoice','إلغاء هذه الفاتورة')}}</summary><div class="invoice-cancel-body"><div><h2>{{i.text('Cancel issued invoice','إلغاء الفاتورة الصادرة')}}</h2><p class="muted">{{i.text('The invoice number stays reserved. Any outstanding amount is reversed.','يبقى رقم الفاتورة محجوزاً ويُعكس أي مبلغ مستحق.')}}</p></div><label>{{i.text('Cancellation reason','سبب الإلغاء')}}<input name="invoice-cancellation-reason" [(ngModel)]="reason" minlength="3" maxlength="500" [disabled]="busy()||correctionLocked()"></label><button class="danger" [disabled]="busy()||correctionLocked()||reason.trim().length<3" (click)="cancel()">{{i.text('Cancel invoice','إلغاء الفاتورة')}}</button></div></details>}
 } @else if(detailId()) {

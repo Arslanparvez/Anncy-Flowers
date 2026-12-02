@@ -13,6 +13,7 @@ interface StatementRow {
   id: string; kind: string; date: string; po_number: string; invoice_number: string;
   invoice_id?: string; return_number: string; payment_number: string; description?: string;
   debit_fils: number; credit_fils: number; balance_fils: number; payment_method?: string; payment_reversed?: boolean; receipt_file_id?: string;
+  receipt_proof?: { file_id: string; filename: string } | null;
 }
 interface Statement {
   customer: Company; start: string; end: string; currency: string; opening_balance_fils: number;
@@ -42,6 +43,7 @@ export class Statements {
   readonly statement=signal<Statement|null>(null);readonly loadedQuery=signal<StatementQuery|null>(null);
   readonly loading=signal(false);readonly exporting=signal(false);readonly saving=signal(false);
   readonly error=signal('');readonly message=signal('');
+  readonly downloadingPdf=signal(false);
   readonly pending=signal<{key:string;body:PaymentBody}|null>(null);
   readonly today=businessDate();
   customerId='';start=businessDate().slice(0,7)+'-01';end=businessDate();
@@ -111,6 +113,23 @@ export class Statements {
     };const name=names[kind];return name?this.i.text(...name):kind.replace(/_/g,' ');
   }
   print(){if(this.statement()&&!this.loading()&&!this.pending())window.print();}
+  async pdf(){
+    const query=this.loadedQuery();if(!query||this.downloadingPdf()||this.loading()||this.pending())return;
+    this.downloadingPdf.set(true);this.error.set('');
+    try{
+      const blob=await firstValueFrom(this.api.statementPdf(query.customer_id,query.start,query.end,this.i.lang()).pipe(timeout(60000)));
+      const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;
+      link.download=`ANNCY-SOA-${this.statement()?.customer.prefix||'company'}-${query.start}-${query.end}.pdf`;
+      link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(error:any){
+      if(error.error instanceof Blob){try{this.error.set(apiError({error:JSON.parse(await error.error.text())}));}catch{this.error.set(this.i.text('PDF download failed. Please retry.','تعذر تنزيل PDF. أعد المحاولة.'));}}
+      else this.error.set(apiError(error,this.i.text('PDF download failed. Please retry.','تعذر تنزيل PDF. أعد المحاولة.')));
+    }finally{this.downloadingPdf.set(false);}
+  }
+  async openInvoiceProof(id:string){
+    try{const result=await firstValueFrom(this.api.get<{download_url:string}>(`invoices/${encodeURIComponent(id)}/receipt-proof/download-url`).pipe(timeout(20000)));const link=document.createElement('a');link.href=result.download_url;link.target='_blank';link.rel='noopener';link.click();}
+    catch(error){this.error.set(apiError(error,this.i.text('Could not open the stamped invoice.','تعذر فتح الفاتورة المختومة.')));}
+  }
   async excel(){
     const query=this.loadedQuery();if(!query||this.exporting()||this.loading())return;
     this.exporting.set(true);this.error.set('');

@@ -135,7 +135,9 @@ def test_custom_company_prices_and_outstanding_reconcile_without_stock(db):
     assert error.value.status_code == 422
 
 
-def test_api_creates_company_and_validates_authentication(db):
+def test_api_creates_company_and_validates_authentication(db, monkeypatch):
+    from app.services import company_names
+    monkeypatch.setattr(company_names, "translate_name", lambda name, target: "شركة الزهور الجديدة")
     app.dependency_overrides[core.current_user] = lambda: ACTOR
     try:
         with TestClient(app) as client:

@@ -1,5 +1,5 @@
 from datetime import date
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Header, Query
 from fastapi.responses import StreamingResponse
@@ -63,3 +63,16 @@ def export_statement(customer_id: d.Id, start: date, end: date, user=Depends(cur
 @router.post("/customer-payments", status_code=201)
 def customer_payment(body: d.CustomerPayment, idempotency_key: Key, user=Depends(current_user)):
     return ledger.execute("customer.payment", body, user, idempotency_key, ledger.customer_payment)
+
+
+@router.get("/exports/statement.pdf")
+def export_statement_pdf(customer_id: d.Id, start: date, end: date,
+                          language: Literal["en", "ar"] = "en", user=Depends(current_user)):
+    from ..services.statement_pdf import statement_pdf
+    data = statement(customer_id, start, end)
+    prefix = data["customer"].get("prefix") or "company"
+    # Prefixes are generated/reserved by the application; exclude header characters.
+    safe_prefix = "".join(char for char in prefix if char.isascii() and char.isalnum()) or "company"
+    filename = f"ANNCY-SOA-{safe_prefix}-{start}-{end}.pdf"
+    return StreamingResponse(statement_pdf(data, language), media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})

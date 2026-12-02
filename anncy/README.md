@@ -8,6 +8,13 @@ use **Companies** to add a customer with products and its unit prices in KWD.
 Selecting a customer in POS loads its products and prices. Automatic discounts are disabled.
 Use **Company prices** to select a customer and update its agreed product prices in KWD.
 Saved prices apply to future sales; existing invoices and their returns keep the original prices.
+Company creation accepts either English or Arabic. The backend fills the missing
+name when saving, and the saved company card displays both names.
+Automatic names use free offline models. Run `python scripts/install_translation_models.py`
+once from `backend`.
+Company SOA includes a direct **Download PDF** action. Each invoice has a
+**Customer receipt proof** field for uploading a photo of the customer's stamped
+invoice; saved photos can also be opened from that invoice's SOA entry.
 Checkout does not require a branch, warehouse or inventory. Company SOA shows outstanding balances,
 receipts, return credits and explicit refunds. Goods returns needs only a company, product,
 quantity, date and reason; original sales are matched automatically, retaining invoice references for audit. Other feature

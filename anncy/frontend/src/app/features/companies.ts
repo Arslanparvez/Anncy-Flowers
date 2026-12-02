@@ -10,7 +10,7 @@ import { apiError } from '../core/api-error';
 interface Product { id: string; name_en: string; name_ar?: string; barcode?: string; sale_price_fils: number; }
 interface Company { id: string; name_en: string; name_ar?: string; prefix: string; products: Product[]; }
 interface ProductDraft { key: string; name_en: string; name_ar: string; barcode: string; price: number | null; }
-interface CompanyBody { name_en: string; name_ar?: string; prefix?: string; products: {name_en: string; name_ar?: string; barcode?: string; sale_price_fils: number}[]; }
+interface CompanyBody { name_en?: string; name_ar?: string; prefix?: string; products: {name_en: string; name_ar?: string; barcode?: string; sale_price_fils: number}[]; }
 
 @Component({selector:'app-companies',imports:[FormsModule,RouterLink],templateUrl:'./companies.html',styleUrl:'./companies.css'})
 export class Companies {
@@ -39,9 +39,9 @@ export class Companies {
     if(this.saving())return;this.error.set('');this.message.set('');
     try{
       if(!this.pending()){
-        if(this.companyName.trim().length<2)throw new Error(this.i.text('Enter the company name.','أدخل اسم الشركة.'));
+        if(!this.companyName.trim()&&!this.companyArabic.trim())throw new Error(this.i.text('Enter the company name in English or Arabic.','أدخل اسم الشركة بالإنجليزية أو العربية.'));
         if(!this.products.length||this.products.some(p=>!p.name_en.trim()||p.price===null))throw new Error(this.i.text('Each product needs a name and unit price.','أدخل اسم وسعر كل منتج.'));
-        const body:CompanyBody={name_en:this.companyName.trim(),...(this.companyArabic.trim()?{name_ar:this.companyArabic.trim()}:{}),...(this.prefix.trim()?{prefix:this.prefix.trim().toUpperCase()}:{}),products:this.products.map(p=>({name_en:p.name_en.trim(),...(p.name_ar.trim()?{name_ar:p.name_ar.trim()}:{}),...(p.barcode.trim()?{barcode:p.barcode.trim()}:{}),sale_price_fils:scaled(p.price!)}))};
+        const body:CompanyBody={...(this.companyName.trim()?{name_en:this.companyName.trim()}:{}),...(this.companyArabic.trim()?{name_ar:this.companyArabic.trim()}:{}),...(this.prefix.trim()?{prefix:this.prefix.trim().toUpperCase()}:{}),products:this.products.map(p=>({name_en:p.name_en.trim(),...(p.name_ar.trim()?{name_ar:p.name_ar.trim()}:{}),...(p.barcode.trim()?{barcode:p.barcode.trim()}:{}),sale_price_fils:scaled(p.price!)}))};
         this.pending.set({key:crypto.randomUUID(),body});
       }
       this.saving.set(true);const original=this.pending()!;

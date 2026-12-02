@@ -65,6 +65,8 @@ def _account_events(customer_id: str, end: date):
     invoices = _read(db.collection("invoices").where("customer_id", "==", customer_id))
     invoices = [row for row in invoices if _timestamp(row.get("created_at")) < upper]
     invoice_map = {row["id"]: row for row in invoices}
+    receipt_proofs = {row["invoice_id"]: row for row in _read(
+        db.collection("invoice_receipts").where("customer_id", "==", customer_id), validate=False)}
     # New return business dates may be earlier than their recording timestamp.
     # The bounded source read also retains older returns without customer IDs.
     returns = _read(db.collection("returns"), validate=False)
@@ -97,7 +99,7 @@ def _account_events(customer_id: str, end: date):
 
     for invoice in invoices:
         amount = _amount(invoice, "total_fils")
-        add(invoice, "invoice", debit=amount, invoice=invoice)
+        add(invoice, "invoice", debit=amount, invoice=invoice, receipt_proof=receipt_proofs.get(invoice["id"]))
         if invoice.get("payment_method") != "on_account":
             correction = correction_map.get(invoice["id"])
             add(invoice, "settlement", credit=amount, invoice=invoice,
