@@ -47,7 +47,7 @@ CUSTOMERS = [
 
 
 def all_customers(db=None):
-    """Built-in bill catalogues followed by persisted company catalogues."""
+    """Original bill catalogues with saved prices, followed by added companies."""
     if db is None:
         from .core import get_db
         db = get_db()
@@ -55,9 +55,13 @@ def all_customers(db=None):
     if len(snapshots) > 1000:
         from fastapi import HTTPException
         raise HTTPException(422, "Company catalogue exceeds 1000 companies; contact support")
-    custom = [_public_customer(row.id, row.to_dict()) for row in snapshots
-              if row.to_dict().get("active", True)]
-    return deepcopy(CUSTOMERS) + sorted(custom, key=lambda row: (row["name_en"].casefold(), row["id"]))
+    saved = {row.id: row.to_dict() for row in snapshots}
+    built_in_ids = {row["id"] for row in CUSTOMERS}
+    original = [_public_customer(row["id"], saved.get(row["id"], row)) for row in CUSTOMERS
+                if saved.get(row["id"], row).get("active", True)]
+    custom = [_public_customer(ident, data) for ident, data in saved.items()
+              if ident not in built_in_ids and data.get("active", True)]
+    return original + sorted(custom, key=lambda row: (row["name_en"].casefold(), row["id"]))
 
 
 def _public_customer(ident, data):
@@ -70,13 +74,14 @@ def configuration(db=None):
     return {"company": deepcopy(COMPANY), "channel_id": CHANNEL_ID, "customers": all_customers(db)}
 
 
-def customer(ident, db=None):
-    built_in = next((deepcopy(row) for row in CUSTOMERS if row["id"] == ident), None)
-    if built_in or not ident:
-        return built_in
+def customer(ident, db=None, transaction=None):
+    if not ident:
+        return None
     if db is None:
         from .core import get_db
         db = get_db()
-    snapshot = db.collection("pos_company_catalogues").document(ident).get()
+    snapshot = db.collection("pos_company_catalogues").document(ident).get(transaction=transaction)
     data = snapshot.to_dict() if snapshot.exists else None
+    if data is None:
+        data = next((row for row in CUSTOMERS if row["id"] == ident), None)
     return _public_customer(ident, data) if data and data.get("active", True) else None

@@ -189,7 +189,7 @@ def sale(work: Work, body: d.Sale):
     if simple:
         if body.branch_id is not None:
             raise HTTPException(422, "The Anncy register does not use branches")
-        configured = pos_catalogue.customer(body.customer_id, db=work.db)
+        configured = pos_catalogue.customer(body.customer_id, db=work.db, transaction=work.tx)
         if not configured:
             raise HTTPException(422, "Select one of the configured Anncy customers")
         # Persist the selected customer with the invoice, using the existing

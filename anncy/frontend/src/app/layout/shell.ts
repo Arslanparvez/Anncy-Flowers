@@ -26,6 +26,7 @@ export class Shell {
     {en:'Workspace',ar:'مساحة العمل',links:[
       {path:'/pos',en:'POS',ar:'نقطة البيع',icon:'M4 3h16v13H4V3Zm4 17h8m-4-4v4M7 7h4m-4 4h2m5-4h3m-3 4h3'},
       {path:'/companies',en:'Companies',ar:'الشركات',icon:'M4 21V3h12v18M2 21h20M8 7h4m-4 4h4m-4 4h4m8-4v10'},
+      {path:'/company-prices',en:'Company prices',ar:'أسعار الشركات',icon:'M20 13 13 20 3 10V3h7l10 10ZM7 7h.01'},
       {path:'/invoices',en:'Invoices',ar:'الفواتير',icon:'M6 3h9l4 4v14H6V3Zm8 0v5h5M9 12h7m-7 4h7'},
       {path:'/statements',en:'Company SOA',ar:'كشف حساب الشركات',icon:'M5 3h14v18H5V3Zm4 5h6m-6 4h6m-6 4h2m3 0h1'},
       {path:'/payments',en:'Payments',ar:'الدفعات',icon:'M3 5h18v14H3V5Zm0 4h18m-6 6h3'},
@@ -77,6 +78,7 @@ export class Shell {
 
   pageTitle(): string {
     const path=this.router.url;
+    if(path.startsWith('/company-prices'))return this.i.text('Company prices','أسعار الشركات');
     return path.startsWith('/companies')?this.i.text('Companies','الشركات'):path.startsWith('/payments')?this.i.text('Payments','الدفعات'):path.startsWith('/invoices')?this.i.text('Invoices','الفواتير'):path.startsWith('/statements')?this.i.text('Company SOA','كشف حساب الشركات'):path.startsWith('/returns')?this.i.text('Goods returns','مرتجعات البضائع'):path.startsWith('/expenses')?this.i.text('Expenses','المصروفات'):this.i.text('Point of sale','نقطة البيع');
   }
 

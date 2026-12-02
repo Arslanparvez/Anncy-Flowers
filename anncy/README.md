@@ -2,10 +2,12 @@
 
 Angular + FastAPI, Firebase Authentication, Firestore and private Cloudflare R2. The repository includes a design package, implemented MVP workflows, a fictional local demonstration and acceptance checklists. **Cloud deployment and production acceptance are still pending.**
 
-The current interface contains **POS, Companies, Invoices, Company SOA, Payments, Goods returns and Expenses**. Anncy Flowers
+The current interface contains **POS, Companies, Company prices, Invoices, Company SOA, Payments, Goods returns and Expenses**. Anncy Flowers
 is the fixed selling company. The three original customer catalogues remain available;
 use **Companies** to add a customer with products and its unit prices in KWD.
 Selecting a customer in POS loads its products and prices. Automatic discounts are disabled.
+Use **Company prices** to select a customer and update its agreed product prices in KWD.
+Saved prices apply to future sales; existing invoices and their returns keep the original prices.
 Checkout does not require a branch, warehouse or inventory. Company SOA shows outstanding balances,
 receipts, return credits and explicit refunds. Goods returns needs only a company, product,
 quantity, date and reason; original sales are matched automatically, retaining invoice references for audit. Other feature

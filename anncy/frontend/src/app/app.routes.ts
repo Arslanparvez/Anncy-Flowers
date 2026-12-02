@@ -7,6 +7,7 @@ export const routes: Routes = [
     { path: '', pathMatch: 'full', redirectTo: 'pos' },
     { path: 'pos', loadComponent: () => import('./features/pos/simple-pos').then(m => m.Pos) },
     { path: 'companies', loadComponent: () => import('./features/companies').then(m => m.Companies) },
+    { path: 'company-prices', loadComponent: () => import('./features/company-prices').then(m => m.CompanyPrices) },
     { path: 'invoices', loadComponent: () => import('./features/invoices').then(m => m.Invoices) },
     { path: 'invoices/:id', loadComponent: () => import('./features/invoices').then(m => m.Invoices) },
     { path: 'statements', loadComponent: () => import('./features/statements').then(m => m.Statements) },

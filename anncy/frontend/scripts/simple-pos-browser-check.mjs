@@ -13,8 +13,8 @@ const browser=spawn('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.ex
 ],{windowsHide:true,stdio:'ignore'});
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const headers={Authorization:'Bearer local-fictional-demo'};
-let socket,call,evaluate,loseSale=false,loseExpense=false,loseReceipt=false,loseReturn=false,loseCorrection=false,loseCompany=false;
-const errors=[],requests=[],sales=[],expenses=[],receipts=[],returns=[],corrections=[],createdCompanies=[];
+let socket,call,evaluate,loseSale=false,loseExpense=false,loseReceipt=false,loseReturn=false,loseCorrection=false,loseCompany=false,losePrice=false;
+const errors=[],requests=[],sales=[],expenses=[],receipts=[],returns=[],corrections=[],createdCompanies=[],priceUpdates=[];
 const today=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kuwait',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const monthStart=today.slice(0,7)+'-01';
 const receiptReference='QA-RECEIPT-'+Date.now();
@@ -35,12 +35,13 @@ try{
     else if(data.method==='Fetch.requestPaused')void(async()=>{
       const {requestId,request}=data.params;const path=new URL(request.url).pathname;
       const isCorrection=/^\/invoices\/[^/]+\/mark-unpaid$/.test(path);
-      if(request.method==='POST'&&(['/invoices','/expenses','/customer-payments','/returns','/company-returns','/pos/companies'].includes(path)||isCorrection)){
+      const isPrice=/^\/pos\/companies\/[^/]+\/prices$/.test(path);
+      if(request.method==='POST'&&(['/invoices','/expenses','/customer-payments','/returns','/company-returns','/pos/companies'].includes(path)||isCorrection||isPrice)){
         const key=Object.entries(request.headers).find(([name])=>name.toLowerCase()==='idempotency-key')?.[1];
         const records={'/invoices':sales,'/expenses':expenses,'/customer-payments':receipts,'/returns':returns,'/company-returns':returns,'/pos/companies':createdCompanies};
-        (isCorrection?corrections:records[path]).push({body:request.postData,key});
-        if(path==='/invoices'&&loseSale||path==='/expenses'&&loseExpense||path==='/customer-payments'&&loseReceipt||(path==='/returns'||path==='/company-returns')&&loseReturn||path==='/pos/companies'&&loseCompany||isCorrection&&loseCorrection){
-          if(path==='/pos/companies')loseCompany=false;else if(isCorrection)loseCorrection=false;else if(path==='/invoices')loseSale=false;else if(path==='/expenses')loseExpense=false;else if(path==='/customer-payments')loseReceipt=false;else loseReturn=false;
+        (isCorrection?corrections:isPrice?priceUpdates:records[path]).push({body:request.postData,key});
+        if(path==='/invoices'&&loseSale||path==='/expenses'&&loseExpense||path==='/customer-payments'&&loseReceipt||(path==='/returns'||path==='/company-returns')&&loseReturn||path==='/pos/companies'&&loseCompany||isCorrection&&loseCorrection||isPrice&&losePrice){
+          if(isPrice)losePrice=false;else if(path==='/pos/companies')loseCompany=false;else if(isCorrection)loseCorrection=false;else if(path==='/invoices')loseSale=false;else if(path==='/expenses')loseExpense=false;else if(path==='/customer-payments')loseReceipt=false;else loseReturn=false;
           const result=await fetch(request.url,{method:'POST',headers:{...headers,'Content-Type':'application/json','Idempotency-Key':key},body:request.postData});
           assert(result.ok,await result.text());
           await call('Fetch.fulfillRequest',{requestId,responseCode:503,responseHeaders:[{name:'Content-Type',value:'application/json'},{name:'Access-Control-Allow-Origin',value:uiOrigin}],body:Buffer.from(JSON.stringify({detail:'QA interrupted response after commit'})).toString('base64')});return;
@@ -89,7 +90,7 @@ try{
   await click('Open demonstration');
   await wait(`location.pathname==='/pos'&&document.querySelector('[name="customer"]')?.options.length===4`,'customer-first POS');
   await assertDesktopShell();
-  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('nav a')).map(a=>a.getAttribute('href'))`),['/pos','/companies','/invoices','/statements','/payments','/returns','/expenses']);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('nav a')).map(a=>a.getAttribute('href'))`),['/pos','/companies','/company-prices','/invoices','/statements','/payments','/returns','/expenses']);
   const openingAccounts=await companyAccounts();
   assert.equal(openingAccounts.companies.length,3,'Company overview must include all three configured companies');
   const openingSaad=openingAccounts.companies.find(row=>row.customer.id==='anncy-saad');assert(openingSaad,'Saad account is missing');
@@ -360,6 +361,40 @@ try{
   await writeFile(resolve(output,'company-direct-return.png'),Buffer.from((await call('Page.captureScreenshot',{captureBeyondViewport:true})).data,'base64'));
   await nav('/payments');await wait(`Array.from(document.querySelector('[name="payment-company"]')?.options||[]).some(option=>option.value===${JSON.stringify(custom.id)})`,'new company available for payments');
   await edit('payment-company',custom.id);await wait(`document.querySelector('.account-entry')?.textContent.includes(${JSON.stringify(customName)})`,'new company payment form');
+
+  await nav('/company-prices');await wait(`document.querySelector('[name="price-company"]')?.options.length===5`,'company price editor');
+  await edit('price-company','anncy-trolley');await wait(`document.querySelectorAll('.price-row').length===4`,'original company price list');
+  assert(await evaluate(`document.querySelector('.prices-save').disabled`),'Unchanged prices should not be saved');
+  await edit('price-trolley-baby-rose','7.250');await wait(`!document.querySelector('.prices-save').disabled`,'edited company price');
+  assert(await evaluate(`document.querySelector('[name="price-company"]').disabled`),'Company selection must be locked while edits are unsaved');
+  losePrice=true;await click('Save prices');await wait(`document.body.innerText.includes('Retry original prices')`,'price update retry after committed response interruption');
+  assert(await evaluate(`document.querySelector('#price-trolley-baby-rose').closest('fieldset').disabled`),'Price retry must lock the original values');
+  await click('Retry original prices');await wait(`document.body.innerText.includes('Prices saved for Trolley.')`,'original company prices saved');
+  assert.deepEqual(priceUpdates[0],priceUpdates[1],'Price retry changed its body or key');
+  const updatedConfig=await(await fetch('http://127.0.0.1:8010/pos/configuration',{headers})).json();
+  assert.equal(updatedConfig.customers.filter(row=>row.id==='anncy-trolley').length,1,'Edited original company appears twice');
+  assert.equal(updatedConfig.customers[0].products.find(row=>row.id==='trolley-baby-rose').sale_price_fils,7250);
+  assert.deepEqual(updatedConfig.customers.slice(1),config.customers.slice(1),'Price edit affected another company');
+  await writeFile(resolve(output,'company-prices.png'),Buffer.from((await call('Page.captureScreenshot',{captureBeyondViewport:true})).data,'base64'));
+  await call('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await sleep(250);
+  assert(await evaluate(`document.documentElement.scrollWidth<=innerWidth`),'mobile company prices overflow');
+  await writeFile(resolve(output,'company-prices-mobile.png'),Buffer.from((await call('Page.captureScreenshot',{captureBeyondViewport:true})).data,'base64'));
+  await call('Emulation.setDeviceMetricsOverride',{width:1440,height:1100,deviceScaleFactor:1,mobile:false});
+  await edit('price-company',custom.id);await wait(`document.querySelectorAll('.price-row').length===2`,'added company prices');
+  await edit('price-'+custom.products[0].id,'2.3456');await wait(`document.querySelector('.price-error')`,'overprecise prices rejected');
+  assert(await evaluate(`document.querySelector('.prices-save').disabled`),'Invalid decimal price enabled save');
+  await edit('price-'+custom.products[0].id,'2.750');await click('Save prices');await wait(`document.body.innerText.includes('Prices saved for')`,'added company price saved');
+  const concurrent=await fetch(`http://127.0.0.1:8010/pos/companies/${custom.id}/prices`,{method:'POST',headers:{...headers,'Content-Type':'application/json','Idempotency-Key':'qa-concurrent-price-'+Date.now()},body:JSON.stringify({products:[{product_id:custom.products[0].id,expected_price_fils:2750,sale_price_fils:2800}]})});
+  assert(concurrent.ok,await concurrent.text());
+  await edit('price-'+custom.products[0].id,'2.900');await click('Save prices');await wait(`document.body.innerText.includes('A product price changed.')`,'stale company price edit rejected');
+  assert(await evaluate(`document.querySelector('.prices-save').disabled`),'Stale editor should require reload');
+  await click('Discard & reload');await wait(`document.querySelector('[name="price-${custom.products[0].id}"]')?.value==='2.8'&&!document.querySelector('.prices-reload').disabled`,'latest company price reloaded');
+  await edit('price-'+custom.products[0].id,'2.750');await click('Save prices');await wait(`document.body.innerText.includes('Prices saved for')`,'reviewed company price saved');
+  await edit('price-'+custom.products[0].id,'3.555');await click('Discard changes');await wait(`document.querySelector('[name="price-${custom.products[0].id}"]')?.value==='2.75'`,'unsaved price discarded');
+  await nav('/pos');await wait(`document.querySelector('[name="customer"]')?.options.length>=4`,'POS after company price update');
+  await edit('customer',custom.id);await edit('product',custom.products[0].id);await wait(`document.querySelector('.selected-product strong')?.textContent.includes('2.750')`,'POS uses saved company price');
+  await nav('/companies');await wait(`document.querySelector('.company-choice[data-company-id="anncy-trolley"]')`,'company directory after price update');
+  await evaluate(`document.querySelector('.company-choice[data-company-id="anncy-trolley"]').click()`);await wait(`document.querySelector('.company-catalogue')?.textContent.includes('7.250')`,'company directory reflects saved price');
   await nav('/pos');await wait(`document.querySelector('[name="customer"]')?.options.length>=4`,'return to POS');
 
   await edit('customer','anncy-trolley');await add('trolley-bouquet-rose');
@@ -375,7 +410,7 @@ try{
   assert.equal(await evaluate(`document.querySelector('button.mobile-menu').getAttribute('aria-expanded')`),'true');
   assert(await evaluate(`(()=>{const svg=document.querySelector('.sidebar-workspace svg');return !svg||svg.getBoundingClientRect().width<=32&&svg.getBoundingClientRect().height<=32})()`),'Mobile branding SVG is unbounded');
   await evaluate(`document.querySelectorAll('.nav-footer .nav-action')[0].click()`);await wait(`document.documentElement.dir==='rtl'`,'Arabic RTL');
-  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('nav a .nav-label')).map(n=>n.textContent)`),['نقطة البيع','الشركات','الفواتير','كشف حساب الشركات','الدفعات','مرتجعات البضائع','المصروفات']);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll('nav a .nav-label')).map(n=>n.textContent)`),['نقطة البيع','الشركات','أسعار الشركات','الفواتير','كشف حساب الشركات','الدفعات','مرتجعات البضائع','المصروفات']);
   await evaluate(`document.querySelector('button.mobile-menu').click()`);
   await writeFile(resolve(output,'simple-pos-arabic.png'),Buffer.from((await call('Page.captureScreenshot',{captureBeyondViewport:true})).data,'base64'));
   assert(!requests.some(path=>/^\/(inventory|branches|warehouses|channels|products|price-lists|suppliers)(\/|$)/.test(path)),'register fetched a suspended catalogue or inventory');

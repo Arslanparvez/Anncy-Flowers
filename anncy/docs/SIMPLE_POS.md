@@ -1,6 +1,6 @@
 # Current Anncy Flowers register
 
-POS, Companies, Invoices, Company SOA, Payments, Goods returns and Expenses are routed and linked. Login opens POS. Other
+POS, Companies, Company prices, Invoices, Company SOA, Payments, Goods returns and Expenses are routed and linked. Login opens POS. Other
 Angular routes and navigation are commented out; their feature source remains
 available, including the old inventory register in `features/pos/pos.ts`.
 The old expenses URL redirects to `/expenses`; the old returns URL redirects to `/returns`.
@@ -11,8 +11,8 @@ See [company accounts and returns](COMPANY_ACCOUNTS.md) for the account workflow
 any companies added through **Companies**, with customer-specific products, barcodes
 and unit prices. Authenticated `POST /pos/companies` creates the company and products
 together, reserves its invoice prefix, and supports idempotent retries. Custom
-catalogues are stored in `pos_company_catalogues`; the original bill data stays in
-`pos_catalogue.py`. Product dropdowns
+catalogues and saved original-company prices are stored in `pos_company_catalogues`;
+the original bill data stays in `pos_catalogue.py` as the initial prices. Product dropdowns
 show names only; the selected product's customer price appears separately. All automatic
 discounts are disabled. The server uses that same catalogue at checkout,
 rejects unknown customers/products and
@@ -21,6 +21,27 @@ No database catalogue import or starting stock is needed. Existing financial
 records are retained. The older backend workflows remain available for existing
 records and later rollout. Company statements and automatically matched goods returns
 are now exposed in the current UI; inventory remains suspended.
+
+## Changing a company's product prices
+
+Open **Company prices**, select the company, edit its unit prices in KWD, then
+choose **Save prices**. This works for the three original companies and newly
+added companies. Prices allow zero and up to three decimal places. Save or
+discard edits before switching companies. **Discard & reload** fetches the latest
+saved prices and replaces unsaved edits.
+
+Authenticated `POST /pos/companies/{company_id}/prices` accepts changed products,
+each with `product_id`, `expected_price_fils` and `sale_price_fils`, plus an
+`Idempotency-Key` header. All changes save atomically and affect only that
+company. A stale expected price rejects the entire batch with HTTP 409; reload
+and review before trying again. Unconfirmed saves retain their original values
+and key for retry. Before/after prices and the employee identity are recorded in
+`pos_company_price_changes` with the existing operation and audit records.
+
+POS and the company directory read the saved prices. Checkout reads its catalogue
+in the invoice transaction and rejects a cart with stale prices. New invoices use
+the updated prices; issued invoices, account balances and returns against those
+invoices retain the original sale amounts.
 
 ## Bill mapping used
 

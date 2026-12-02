@@ -1,4 +1,4 @@
-"""Create company-specific selling catalogues using the business transaction log."""
+"""Create company catalogues and update their prices through the transaction log."""
 from __future__ import annotations
 
 import unicodedata
@@ -36,6 +36,49 @@ class CompanyCreate(d.Input):
         if len(set(barcodes)) != len(barcodes):
             raise ValueError("Product barcodes must be unique within this company")
         return self
+
+
+class CompanyPriceChange(d.Input):
+    product_id: d.Id
+    expected_price_fils: d.Fils
+    sale_price_fils: d.Fils
+
+
+class CompanyPrices(d.Input):
+    products: list[CompanyPriceChange] = Field(min_length=1, max_length=100)
+
+    @model_validator(mode="after")
+    def distinct_products(self):
+        if len({product.product_id for product in self.products}) != len(self.products):
+            raise ValueError("Combine duplicate product price changes")
+        return self
+
+
+def update_prices(ident: str):
+    def save(work, body: CompanyPrices):
+        company = pos_catalogue.customer(ident, db=work.db, transaction=work.tx)
+        if not company:
+            raise HTTPException(404, "Company catalogue not found")
+        stored = work.read("pos_company_catalogues", ident, required=False)
+        products = {product["id"]: product for product in company["products"]}
+        changes = []
+        for change in body.products:
+            product = products.get(change.product_id)
+            if product is None:
+                raise HTTPException(422, "Product does not belong to this company")
+            if product["sale_price_fils"] != change.expected_price_fils:
+                raise HTTPException(409, "A product price changed. Reload prices and review your changes before saving.")
+            changes.append({"product_id": change.product_id, "name_en": product["name_en"],
+                            "previous_price_fils": product["sale_price_fils"],
+                            "sale_price_fils": change.sale_price_fils})
+            product["sale_price_fils"] = change.sale_price_fils
+        work.put("pos_company_catalogues", ident, {
+            **(stored or {field: value for field, value in company.items() if field != "id"}),
+            "products": company["products"], "updated_at": work.now, "updated_by": work.actor["id"],
+        })
+        work.source("pos_company_price_changes", {"customer_id": ident, "products": changes})
+        return company
+    return save
 
 
 def create_company(work, body: CompanyCreate):
