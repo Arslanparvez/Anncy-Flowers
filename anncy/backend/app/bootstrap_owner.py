@@ -35,7 +35,7 @@ def main() -> None:
     profile = {
         "email": email,
         "name": name,
-        "role": "owner",
+        "role": "admin",
         "active": True,
         "branch_ids": [],
         "channel_ids": [],

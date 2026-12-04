@@ -88,4 +88,8 @@ export class Api {
       }),
     );
   }
+  users() { return this.http.get<any[]>(`${this.baseUrl}/users`); }
+  createUser(body: unknown) { return this.http.post<any>(`${this.baseUrl}/users`, body); }
+  updateUser(id: string, body: unknown) { return this.http.patch<any>(`${this.baseUrl}/users/${encodeURIComponent(id)}`, body); }
+  deactivateUser(id: string) { return this.http.delete<void>(`${this.baseUrl}/users/${encodeURIComponent(id)}`); }
 }

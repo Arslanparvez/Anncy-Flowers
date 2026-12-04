@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { authGuard } from './core/auth.guard';
+import { pricingGuard } from './core/role.guard';
 
 export const routes: Routes = [
   { path: 'login', loadComponent: () => import('./features/auth/login').then(m => m.Login) },
@@ -7,7 +8,7 @@ export const routes: Routes = [
     { path: '', pathMatch: 'full', redirectTo: 'pos' },
     { path: 'pos', loadComponent: () => import('./features/pos/simple-pos').then(m => m.Pos) },
     { path: 'companies', loadComponent: () => import('./features/companies').then(m => m.Companies) },
-    { path: 'company-prices', loadComponent: () => import('./features/company-prices').then(m => m.CompanyPrices) },
+    { path: 'company-prices', canActivate: [pricingGuard], loadComponent: () => import('./features/company-prices').then(m => m.CompanyPrices) },
     { path: 'invoices', loadComponent: () => import('./features/invoices').then(m => m.Invoices) },
     { path: 'invoices/:id', loadComponent: () => import('./features/invoices').then(m => m.Invoices) },
     { path: 'statements', loadComponent: () => import('./features/statements').then(m => m.Statements) },
@@ -16,6 +17,7 @@ export const routes: Routes = [
     { path: 'operations/returns', pathMatch: 'full', redirectTo: 'returns' },
     { path: 'expenses', loadComponent: () => import('./features/expenses').then(m => m.Expenses) },
     { path: 'operations/expenses', pathMatch: 'full', redirectTo: 'expenses' },
+    { path: 'settings', loadComponent: () => import('./features/settings').then(m => m.Settings) },
     // Suspended for the current single-company POS. Keep modules for later.
     /*
     { path: '', loadComponent: () => import('./features/overview').then(m => m.Overview) },

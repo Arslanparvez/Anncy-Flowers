@@ -56,7 +56,8 @@ export class Shell {
     ]},
   ];
   */
-  readonly isAdmin = computed(() => ['owner', 'accountant'].includes(this.auth.profile()?.role ?? ''));
+  readonly isAdmin = computed(() => ['admin', 'owner', 'accountant'].includes(this.auth.profile()?.role ?? ''));
+  readonly isPricingAuthorized = computed(() => ['admin', 'owner', 'accountant'].includes(this.auth.profile()?.role ?? ''));
 
   constructor() {
     void this.loadProfile();

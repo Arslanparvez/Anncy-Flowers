@@ -14,7 +14,7 @@ export class Login {
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   readonly form = new FormGroup({
-    email: new FormControl('', { nonNullable: true, validators: [Validators.required, Validators.email] }),
+    email: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
     password: new FormControl('', { nonNullable: true, validators: [Validators.required] }),
   });
   showPassword = false;

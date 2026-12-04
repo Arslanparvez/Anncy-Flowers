@@ -7,23 +7,22 @@ from typing import Literal, Annotated
 from fastapi import APIRouter, Depends, HTTPException, status
 from firebase_admin import auth as firebase_auth, firestore
 from firebase_admin.exceptions import FirebaseError
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from ..core import ROLE_PERMISSIONS, control_plane_admin as admin_only, audit, current_user, get_db
 
 router = APIRouter(tags=["auth"])
 logger = logging.getLogger(__name__)
 
-Role = Literal["owner", "accountant", "employee"]
-Email = EmailStr
+Role = Literal["admin", "accountant", "user"]
 
 
 class UserCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    email: Email
+    identifier: Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=120)]
     password: Annotated[str, StringConstraints(min_length=12, max_length=128)]
     name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
-    role: Role = "employee"
+    role: Role = "user"
     branch_ids: list[str] = Field(default_factory=list, max_length=200)
     channel_ids: list[str] = Field(default_factory=list, max_length=200)
     permissions: list[str] | None = Field(default=None, max_length=100)
@@ -62,9 +61,10 @@ def create_user(body: UserCreate, actor: dict = Depends(admin_only)):
     Firebase Auth and Firestore cannot share a transaction; if profile creation
     fails, the newly created Auth identity is deleted as a compensating action.
     """
+    normalized_email = login_email(body.identifier)
     try:
         identity = firebase_auth.create_user(
-            email=body.email,
+            email=normalized_email,
             password=body.password,
             display_name=body.name,
             disabled=False,
@@ -76,7 +76,8 @@ def create_user(body: UserCreate, actor: dict = Depends(admin_only)):
         raise HTTPException(status_code=503, detail="Could not create user identity") from exc
 
     profile = {
-        "email": body.email,
+        "email": normalized_email,
+        "identifier": body.identifier.strip().lower(),
         "name": body.name,
         "role": body.role,
         "active": True,
@@ -97,7 +98,7 @@ def create_user(body: UserCreate, actor: dict = Depends(admin_only)):
         logger.exception("Could not create Firestore profile for %s", identity.uid)
         raise HTTPException(status_code=503, detail="Could not provision user profile") from exc
     audit(actor, "user.create", identity.uid, {"role": body.role})
-    return {"id": identity.uid, "email": body.email, "role": body.role}
+    return {"id": identity.uid, "identifier": body.identifier.strip().lower(), "email": normalized_email, "role": body.role}
 
 
 @router.patch("/users/{uid}")
@@ -144,3 +145,10 @@ def deactivate_user(uid: str, actor: dict = Depends(admin_only)):
     ref.update({"active": False, "updated_at": firestore.SERVER_TIMESTAMP, "updated_by": actor["id"]})
     audit(actor, "user.deactivate", uid)
     return None
+
+
+def login_email(identifier: str) -> str:
+    value = identifier.strip().lower()
+    if not value:
+        raise HTTPException(status_code=422, detail="Username or email is required")
+    return value if "@" in value else f"{value}@anncy.local"

@@ -7,6 +7,9 @@ import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signOut,
+  EmailAuthProvider,
+  reauthenticateWithCredential,
+  updatePassword,
 } from 'firebase/auth';
 import { FirebaseApp, initializeApp } from 'firebase/app';
 import { environment } from '../../environments/environment';
@@ -15,7 +18,7 @@ export interface UserProfile {
   id: string;
   email?: string;
   name?: string;
-  role: 'owner' | 'accountant' | 'employee';
+  role: 'admin' | 'accountant' | 'user' | 'owner' | 'employee';
   active: boolean;
   permissions: string[];
   branch_ids: string[];
@@ -45,9 +48,11 @@ export class AuthService {
     });
   }
 
-  async signIn(email: string, password: string): Promise<void> {
+  async signIn(identifier: string, password: string): Promise<void> {
     if (environment.demo) { sessionStorage.setItem('anncy-demo-session', '1'); return; }
-    await signInWithEmailAndPassword(this.auth!, email.trim(), password);
+    const value = identifier.trim().toLowerCase();
+    const loginEmail = value.includes('@') ? value : `${value}@anncy.local`;
+    await signInWithEmailAndPassword(this.auth!, loginEmail, password);
   }
 
   async idToken(): Promise<string | null> {
@@ -70,5 +75,14 @@ export class AuthService {
     this.profileState.set(null);
     if (environment.demo) { sessionStorage.removeItem('anncy-demo-session'); return; }
     await signOut(this.auth!);
+  }
+
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    if (environment.demo) throw new Error('Password changes are unavailable in the local demonstration.');
+    const user = this.auth!.currentUser;
+    if (!user?.email) throw new Error('Your account email is unavailable.');
+    const credential = EmailAuthProvider.credential(user.email, currentPassword);
+    await reauthenticateWithCredential(user, credential);
+    await updatePassword(user, newPassword);
   }
 }

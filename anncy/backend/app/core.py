@@ -98,13 +98,27 @@ r2 = _LazyR2()
 
 
 ROLE_PERMISSIONS: dict[str, frozenset[str]] = {
-    "owner": frozenset({"*"}),
+    "admin": frozenset({"*"}),
     "accountant": frozenset({"*"}),
+    "user": frozenset({
+        "dashboard.read", "sales.read", "sales.create", "pos.use",
+        "inventory.read", "files.upload",
+    }),
+    # Backward-compatible names from earlier releases.
+    "owner": frozenset({"*"}),
     "employee": frozenset({
         "dashboard.read", "sales.read", "sales.create", "pos.use",
         "inventory.read", "files.upload",
     }),
 }
+
+
+ROLE_ALIASES = {"owner": "admin", "employee": "user"}
+
+
+def canonical_role(role: str) -> str:
+    normalized = str(role or "").strip().lower()
+    return ROLE_ALIASES.get(normalized, normalized)
 
 
 def _service_unavailable(exc: Exception) -> HTTPException:
@@ -152,6 +166,7 @@ def current_user(
     if profile.get("active", True) is not True:
         raise HTTPException(status_code=403, detail="User account is disabled")
     role = profile.get("role", "employee")
+    role = canonical_role(role)
     if role not in ROLE_PERMISSIONS:
         logger.error("User profile %s has invalid role %r", uid, role)
         raise HTTPException(status_code=403, detail="User role is not configured")
@@ -166,13 +181,30 @@ def current_user(
     return profile
 
 
+def is_admin(user: dict[str, Any]) -> bool:
+    return canonical_role(str(user.get("role", ""))) == "admin"
+
+
+def is_pricing_authorized(user: dict[str, Any]) -> bool:
+    return canonical_role(str(user.get("role", ""))) in ("admin", "accountant")
+
+
 def has_permission(user: dict[str, Any], permission: str) -> bool:
     if user.get("access_mode") == "mvp":
         return True
-    if user.get("role") in ("owner", "accountant"):
+    if is_admin(user) or canonical_role(str(user.get("role", ""))) == "accountant":
         return True
     granted = set(user["permissions"] if "permissions" in user else ROLE_PERMISSIONS.get(user.get("role"), ()))
     return "*" in granted or permission in granted
+
+
+def require_role(*roles: str):
+    def dependency(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+        allowed = {canonical_role(role) for role in roles}
+        if canonical_role(str(user.get("role", ""))) not in allowed:
+            raise HTTPException(status_code=403, detail="This role cannot perform this action")
+        return user
+    return dependency
 
 
 def require_permission(permission: str):
@@ -184,14 +216,13 @@ def require_permission(permission: str):
 
 
 def admin_only(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    if user.get("access_mode") == "mvp":
-        return user
     return control_plane_admin(user)
 
 
 def control_plane_admin(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    if user.get("role") not in ("owner", "accountant"):
-        raise HTTPException(status_code=403, detail="Owner/Accountant access required")
+    role = canonical_role(str(user.get("role", "")))
+    if role != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required")
     return user
 
 

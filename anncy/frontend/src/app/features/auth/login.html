@@ -15,14 +15,12 @@
         @let emailInvalid = email.touched && email.invalid;
         @let passwordInvalid = form.controls.password.touched && form.controls.password.invalid;
         <label for="email">
-          {{i.text('Email address','البريد الإلكتروني')}}
-          <input id="email" type="email" formControlName="email" autocomplete="username" [placeholder]="i.text('you@company.com','you@company.com')"
+          {{i.text('Username or email','اسم المستخدم أو البريد الإلكتروني')}}
+          <input id="email" type="text" formControlName="email" autocomplete="username" [placeholder]="i.text('Enter username or email','أدخل اسم المستخدم أو البريد الإلكتروني')"
             [attr.aria-invalid]="emailInvalid ? 'true' : null" [attr.aria-describedby]="emailInvalid ? 'login-email-error' : null" required>
         </label>
         @if (emailInvalid) {
-          <p id="login-email-error" class="login-field-error" role="alert">{{email.hasError('required')
-            ? i.text('Enter your email address.','أدخل بريدك الإلكتروني.')
-            : i.text('Enter a valid email address.','أدخل عنوان بريد إلكتروني صالحًا.')}}</p>
+          <p id="login-email-error" class="login-field-error" role="alert">{{i.text('Enter your username or email.','أدخل اسم المستخدم أو بريدك الإلكتروني.')}}</p>
         }
         <label for="password">
           {{i.t('pass')}}
