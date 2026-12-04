@@ -12,6 +12,7 @@ from .fixtures import seed
 from .main import app
 from .routers import catalog, operations, products, reporting
 from .services import ledger
+from .services.customer_branches import seed_customer_branches
 from .services import reporting as report_service
 from .services import statements as statement_service
 
@@ -25,6 +26,7 @@ core.get_db = lambda: db
 for module in (catalog, operations, products, reporting, ledger, report_service, statement_service):
     module.get_db = lambda: db
 ledger.atomic = atomic
+seed_customer_branches(db, apply=True)
 actor = {"id": "fictional-demo-user", "name": "Demo Florist", "email": "demo@example.invalid", "role": "employee", "active": True,
          "access_mode": "mvp", "permissions": [], "branch_ids": [], "channel_ids": []}
 

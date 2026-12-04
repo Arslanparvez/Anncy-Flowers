@@ -136,7 +136,7 @@ try{
   assert(await evaluate(`document.querySelector('[name="customer"]').disabled&&document.querySelector('[name="product"]').disabled`));
   await click('Retry original sale');await wait(`document.querySelector('.receipt-result a')`,'official invoice');
   assert.deepEqual(sales[0],sales[1]);
-  const saleBody=JSON.parse(sales[0].body);assert(!('branch_id' in saleBody)&&!('warehouse_id' in saleBody)&&!('channel_id' in saleBody));
+  const saleBody=JSON.parse(sales[0].body);assert.equal(saleBody.branch_id,null);assert(!('warehouse_id' in saleBody)&&!('channel_id' in saleBody));
   const invoicePath=await evaluate(`document.querySelector('.receipt-result a').getAttribute('href')`);
   const invoice=await(await fetch('http://127.0.0.1:8010'+invoicePath,{headers})).json();
   assert.equal(invoice.total_fils,72000);assert.equal(invoice.inventory_tracked,false);assert.equal(invoice.po_number,'PO-SIMPLE-QA');
@@ -246,6 +246,7 @@ try{
   // Correcting an accidental paid sale must restore the amount due without changing its invoice source.
   await nav('/pos');await wait(`document.querySelector('[name="customer"]')?.options.length===4`,'POS ready for received-payment test');
   await edit('customer','anncy-trolley');await add('trolley-bouquet-rose');
+  await wait(`document.querySelector('[name="branch"]')?.options.length===20&&!document.querySelector('[name="branch"]').disabled`,'Trolley branches');await edit('branch','trolley-fintas');
   await evaluate(`(()=>{const input=document.querySelector('.cart-line input');input.value='20';input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await wait(`document.querySelector('.cart .total bdi').textContent.includes('161.860')`,'Trolley screenshot total');
   assert.equal(await evaluate(`document.querySelector('[name="payment-status"]').value`),'unpaid');
@@ -257,6 +258,7 @@ try{
   const paidInvoicePath=await evaluate(`document.querySelector('.receipt-result a').getAttribute('href')`);
   const paidInvoiceResponse=await fetch('http://127.0.0.1:8010'+paidInvoicePath,{headers});assert(paidInvoiceResponse.ok,await paidInvoiceResponse.clone().text());
   const paidInvoice=await paidInvoiceResponse.json();assert.equal(paidInvoice.total_fils,161860);assert.equal(paidInvoice.payment_method,'cash');
+  assert.equal(paidInvoice.branch_id,'trolley-fintas');assert.equal(paidInvoice.branch_name_en,'Fintas');
   let trolleyAccount=(await companyAccounts()).companies.find(row=>row.customer.id==='anncy-trolley');
   assert.equal(trolleyAccount.balance_fils,openingTrolley.balance_fils,'Deliberately received cash should not increase outstanding');
   assert.equal(trolleyAccount.received_fils,openingTrolley.received_fils+161860,'Received cash is missing from the company receipt total');

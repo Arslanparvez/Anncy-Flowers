@@ -18,6 +18,7 @@ from .. import domain as d
 from ..core import get_db, can_use
 from .. import pos_catalogue
 from ..expense_vendors import DEFAULT_VENDORS, default_vendor, normalized_name
+from .customer_branches import COLLECTION as CUSTOMER_BRANCH_COLLECTION
 
 
 def key(*parts: str) -> str:
@@ -187,8 +188,13 @@ def account(work: Work, customer_id, delta):
 def sale(work: Work, body: d.Sale):
     simple = body.channel_id == pos_catalogue.CHANNEL_ID
     if simple:
+        branch = {}
         if body.branch_id is not None:
-            raise HTTPException(422, "The Anncy register does not use branches")
+            branch = work.read(CUSTOMER_BRANCH_COLLECTION, body.branch_id, required=False)
+            if not branch or branch.get("customer_id") != body.customer_id:
+                raise HTTPException(422, "Select a branch belonging to the selected customer")
+            if branch.get("active") is False:
+                raise HTTPException(409, "The selected branch is inactive; select another branch")
         configured = pos_catalogue.customer(body.customer_id, db=work.db, transaction=work.tx)
         if not configured:
             raise HTTPException(422, "Select one of the configured Anncy customers")
@@ -202,7 +208,7 @@ def sale(work: Work, body: d.Sale):
         customer.update(prefix=prefix, active=True, schema_version=2)
         work.put("customers", body.customer_id, {**(existing or {}), **customer})
         channel = {**pos_catalogue.COMPANY, "group": "direct", "commission_bps": 0}
-        branch, warehouse = {}, None
+        warehouse = None
     else:
         if not body.branch_id:
             raise HTTPException(422, "Select a branch for a legacy sales channel")
@@ -472,71 +478,77 @@ def returned(work: Work, body: d.Return):
 
 
 def company_return(work: Work, body: d.CompanyReturn):
-    """Credit the oldest eligible sale units without requiring an invoice picker."""
+    """Allocate several returned products against the oldest eligible sales."""
     from .return_allocation import candidates, available_line, KUWAIT
     if body.date > work.now.astimezone(KUWAIT).date():
         raise HTTPException(422, "Record goods returns on their actual date, not a future date")
-    remaining = body.qty_milli
-    plan = []
-    for candidate in candidates(work.db, body.customer_id, body.date, actor=work.actor, work=work):
-        line = next((row for row in candidate["invoice"].get("lines", [])
-                     if row.get("product_id") == body.product_id), None)
-        if not line:
-            continue
-        available = available_line(line, candidate["state"])
-        take = min(remaining, available["remaining_milli"])
-        if not take:
-            continue
-        quantity = available["returned_qty_milli"] + take
-        refund_total = d.rounded_ratio(line["total_fils"] * quantity, line["qty_milli"])
-        refund = refund_total - available["returned_refund_fils"]
-        cost = line.get("cost_fils", 0)
-        if type(cost) is not int or cost < 0:
-            raise HTTPException(409, "Invoice cost needs review before returning goods")
-        prior = candidate["state"].get("returned", {}).get(body.product_id, {})
-        cost_total = d.rounded_ratio(cost * quantity, line["qty_milli"])
-        prior_cost = prior.get("cost_fils", 0)
-        if type(prior_cost) is not int or not 0 <= prior_cost <= cost_total:
-            raise HTTPException(409, "Invoice return cost needs review before returning goods")
-        plan.append({**candidate, "line": line, "qty_milli": take, "quantity": quantity,
-                     "refund_fils": refund, "refund_total": refund_total,
-                     "cost_fils": cost_total - prior_cost, "cost_total": cost_total})
-        remaining -= take
-        if not remaining:
-            break
-    if remaining:
-        raise HTTPException(409, "Return quantity exceeds this company's remaining sold quantity for the selected date")
-    if len(plan) > 200:
-        raise HTTPException(422, "This return spans too many sales; split the returned quantity")
-    total = sum(row["refund_fils"] for row in plan)
-    if body.expected_refund_fils is not None and total != body.expected_refund_fils:
-        raise HTTPException(409, "Return credit changed; refresh the products before recording this return")
+
     number = f'RET-{work.id[:12].upper()}'
     allocations = []
-    for index, row in enumerate(plan):
-        invoice, state, line = row["invoice"], row["state"], row["line"]
-        ident = f'{work.id}-{index:03d}'
-        record = {"customer_id": body.customer_id, "invoice_id": row["id"], "product_id": body.product_id,
-                  "qty_milli": row["qty_milli"], "condition": body.condition, "date": body.date.isoformat(),
-                  "reason": body.reason, "channel_id": invoice["channel_id"], "branch_id": None,
-                  "warehouse_id": None, "group": invoice["group"], "invoice_number": invoice["number"],
-                  "name_en": line["name_en"], "name_ar": line.get("name_ar", ""), "barcode": line.get("barcode", ""),
-                  "number": number, "refund_fils": row["refund_fils"], "cost_fils": row["cost_fils"],
-                  "settlement": "account_credit", "inventory_tracked": False, "at": work.now,
-                  "return_group_id": work.id, "automatic_allocation": True,
-                  "invoice_reference": body.invoice_reference}
-        work.source("returns", record, ident)
-        work.put("invoice_state", row["id"], {**state,
-            "returned": {**state.get("returned", {}), body.product_id: {
-                "qty_milli": row["quantity"], "refund_fils": row["refund_total"], "cost_fils": row["cost_total"]}},
-            "refund_fils": state.get("refund_fils", 0) + row["refund_fils"]})
-        allocations.append({"return_id": ident, "invoice_id": row["id"], "invoice_number": invoice["number"],
-                            "qty_milli": row["qty_milli"], "refund_fils": row["refund_fils"]})
+    total = 0
+    customer_candidates = candidates(work.db, body.customer_id, body.date, actor=work.actor, work=work)
+
+    for line_index, item in enumerate(body.items):
+        remaining = item.qty_milli
+        item_plan = []
+        for candidate in customer_candidates:
+            invoice = candidate["invoice"]
+            line = next((row for row in invoice.get("lines", []) if row.get("product_id") == item.product_id), None)
+            if not line:
+                continue
+            state = candidate["state"]
+            available = available_line(line, state)
+            take = min(remaining, available["remaining_milli"])
+            if not take:
+                continue
+            quantity = available["returned_qty_milli"] + take
+            refund_total = d.rounded_ratio(line["total_fils"] * quantity, line["qty_milli"])
+            refund = refund_total - available["returned_refund_fils"]
+            cost = line.get("cost_fils", 0)
+            if type(cost) is not int or cost < 0:
+                raise HTTPException(409, "Invoice cost needs review before returning goods")
+            prior = state.get("returned", {}).get(item.product_id, {})
+            cost_total = d.rounded_ratio(cost * quantity, line["qty_milli"])
+            prior_cost = prior.get("cost_fils", 0)
+            item_plan.append({**candidate, "line": line, "qty_milli": take, "quantity": quantity,
+                              "refund_fils": refund, "refund_total": refund_total,
+                              "cost_fils": cost_total - prior_cost, "cost_total": cost_total})
+            remaining -= take
+            if not remaining:
+                break
+        if remaining:
+            raise HTTPException(409, "Return quantity exceeds this company's remaining sold quantity for the selected date")
+
+        for allocation_index, row in enumerate(item_plan):
+            invoice, state, line = row["invoice"], row["state"], row["line"]
+            ident = f'{work.id}-{line_index:02d}-{allocation_index:03d}'
+            record = {"customer_id": body.customer_id, "invoice_id": row["id"], "product_id": item.product_id,
+                      "qty_milli": row["qty_milli"], "condition": item.condition, "date": body.date.isoformat(),
+                      "reason": body.reason, "channel_id": invoice["channel_id"], "branch_id": None,
+                      "warehouse_id": None, "group": invoice["group"], "invoice_number": invoice["number"],
+                      "name_en": line["name_en"], "name_ar": line.get("name_ar", ""), "barcode": line.get("barcode", ""),
+                      "number": number, "refund_fils": row["refund_fils"], "cost_fils": row["cost_fils"],
+                      "settlement": "account_credit", "inventory_tracked": False, "at": work.now,
+                      "return_group_id": work.id, "automatic_allocation": True,
+                      "invoice_reference": body.invoice_reference}
+            work.source("returns", record, ident)
+            work.put("invoice_state", row["id"], {**state,
+                "returned": {**state.get("returned", {}), item.product_id: {
+                    "qty_milli": row["quantity"], "refund_fils": row["refund_total"], "cost_fils": row["cost_total"]}},
+                "refund_fils": state.get("refund_fils", 0) + row["refund_fils"]})
+            allocations.append({"return_id": ident, "invoice_id": row["id"], "invoice_number": invoice["number"],
+                                "qty_milli": row["qty_milli"], "refund_fils": row["refund_fils"],
+                                "product_id": item.product_id})
+            total += row["refund_fils"]
+
+    if body.expected_refund_fils is not None and total != body.expected_refund_fils:
+        raise HTTPException(409, "Return credit changed; refresh the products before recording this return")
     balance = account(work, body.customer_id, -total)
     result = {"id": work.id, "number": number, "customer_id": body.customer_id,
-              "product_id": body.product_id, "qty_milli": body.qty_milli, "refund_fils": total,
-              "settlement": "account_credit", "balance_fils": balance, "allocations": allocations,
-              "invoice_reference": body.invoice_reference}
+              "product_id": body.items[0].product_id, "qty_milli": sum(row.qty_milli for row in body.items),
+              "refund_fils": total, "settlement": "account_credit", "balance_fils": balance,
+              "allocations": allocations, "invoice_reference": body.invoice_reference,
+              "items": [row.model_dump(mode="json") for row in body.items]}
     work.source("company_returns", {**body.model_dump(mode="json"), **result})
     return result
 

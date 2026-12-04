@@ -122,14 +122,37 @@ listed unit prices, the current sale totals are 72.000 KWD, 127.750 KWD and
 
 ## Checkout and storage
 
+Selecting a customer makes a fresh authenticated
+`GET /pos/companies/{customer_id}/branches` request. The API queries
+`pos_customer_branches` by `customer_id` and returns only active records in saved
+`sort_order`. The frontend clears the previous selection immediately, ignores late
+responses for earlier selections, and blocks checkout until the request succeeds.
+Customers with branches require a branch selection in POS; customers without
+branches continue without one. A failed request offers **Retry branches** and
+does not use a hardcoded fallback.
+
+Seed the supplied 19 Trolley branches and 5 Jamaya Al Multaa City branches from
+`backend` with `python scripts/seed_customer_branches.py --apply`.
+Omit `--apply` to preview. This inserts missing records in the configured Firebase
+project atomically, preserving saved names and active flags on repeated runs.
+The explicit local demonstration seeds its separate in-memory database at startup.
+The constants in `pos_catalogue.py` are seed data only; selection and checkout use
+database records. Future name changes or additional branches in the collection
+are available on the next customer selection.
+
 New company sales default to unpaid (the API uses `on_account`). The user must
 explicitly choose Payment received before a cash/transfer/cheque settlement is
 recorded. An audited Mark as unpaid correction reverses a checkout payment
 entered in error while preserving its original source.
 
-New requests need only customer, products, quantity, payment and any discount or
-order references. The server assigns the sole `anncy` channel. Branch and warehouse
-are null. New invoices have `inventory_tracked: false` and never check or change
+New requests include customer, the selected `branch_id` when applicable, products,
+quantity, payment and any discount or order references. The server verifies that
+the selected branch belongs to the customer and is active, then snapshots its
+English and Arabic names in the invoice transaction. The invoice screen and
+printed/PDF invoice use those saved names even if the branch is later renamed.
+Existing branchless invoices and requests remain supported. The server assigns
+the sole `anncy` channel; the warehouse remains null.
+New invoices have `inventory_tracked: false` and never check or change
 stock. Cancelling them reverses any receivable without generating stock.
 Previously issued inventory invoices still reverse their original stock when
 cancelled. Invoice numbers use reserved customer prefixes and transactional

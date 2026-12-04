@@ -21,6 +21,7 @@ export class GoodsReturns {
   private appliedHistoryRange:{customer:string;start:string;end:string}|null=null;
   private productQuery:{customer:string;date:string}|null=null;
   private productRequest=0;private historyRequest=0;
+  readonly returnLines=signal<Array<{productId:string;quantity:number|null;condition:'good'|'damaged'}>>([]);
 
   constructor(){void this.initialize();}
   customer(){return this.customers().find(c=>c.id===this.customerId);}
@@ -42,7 +43,7 @@ export class GoodsReturns {
     finally{this.initializing.set(false);}
   }
   async changeCustomer(id:string){
-    if(this.locked())return;this.customerId=id;this.productId.set('');this.quantity=1;this.reason='';this.invoiceReference='';this.returnDate=this.today;this.condition='good';this.result.set(null);this.message.set('');this.error.set('');
+    if(this.locked())return;this.customerId=id;this.productId.set('');this.returnLines.set([{productId:'',quantity:1,condition:'good'}]);this.quantity=1;this.reason='';this.invoiceReference='';this.returnDate=this.today;this.condition='good';this.result.set(null);this.message.set('');this.error.set('');
     this.productRequest++;this.historyRequest++;this.products.set([]);this.productsLoading.set(false);this.productQuery=null;this.history.set([]);this.historyCursor.set(null);this.historyLoading.set(false);this.historyLoaded.set(false);this.appliedHistoryRange=null;
     if(id)await Promise.all([this.loadProducts(),this.loadHistory()]);
   }
@@ -78,10 +79,18 @@ export class GoodsReturns {
     try{
       if(!this.pending()){
         if(!this.invoiceReference.trim())throw new Error(this.i.text('Enter an Invoice / Bill No. for this return.','أدخل رقم الفاتورة لهذا المرتجع.'));
-        if(!this.previewReady()||!this.validQuantity())throw new Error(this.i.text('Enter a whole quantity within the available sold quantity.','أدخل كمية صحيحة لا تتجاوز الكمية المباعة المتاحة.'));
+        if(!this.previewReady()||!this.returnLines().length||this.returnLines().some(line=>!this.lineQuantityValid(line)))throw new Error(this.i.text('Enter a product and whole quantity within the available sold quantity for every line.','أدخل منتجاً وكمية صحيحة لا تتجاوز الكمية المباعة المتاحة لكل بند.'));
         if(this.reason.trim().length<3)throw new Error(this.i.text('Enter a reason for this return.','أدخل سبب المرتجع.'));
         if(!this.returnDate||this.returnDate>this.today)throw new Error(this.i.text('Select the actual return date, no later than today.','اختر تاريخ المرتجع الفعلي حتى اليوم.'));
-        this.pending.set({key:crypto.randomUUID(),body:{customer_id:this.customerId,product_id:this.productId(),invoice_reference:this.invoiceReference.trim(),qty_milli:this.quantity!*1000,condition:this.condition,date:this.returnDate,reason:this.reason.trim(),expected_refund_fils:this.credit()}});
+        const items=this.returnLines().map(line=>({product_id:line.productId,qty_milli:line.quantity!*1000,condition:line.condition}));
+        const expectedRefundFils=items.reduce((sum,item)=>{
+          const product=this.lineProduct(item.product_id);
+          if(!product)return sum;
+          let quantity=item.qty_milli,total=0;
+          for(const allocation of product.allocations){const take=Math.min(quantity,allocation.remaining_milli);if(take){total+=ratio(allocation.total_fils,allocation.qty_milli,allocation.returned_qty_milli+take)-allocation.returned_refund_fils;quantity-=take;}if(!quantity)break;}
+          return sum+total;
+        },0);
+        this.pending.set({key:crypto.randomUUID(),body:{customer_id:this.customerId,invoice_reference:this.invoiceReference.trim(),items,date:this.returnDate,reason:this.reason.trim(),expected_refund_fils:expectedRefundFils}});
       }
       this.saving.set(true);const original=this.pending()!;const response=await firstValueFrom(this.api.post<any>('company-returns',original.body,original.key).pipe(timeout(20000)));
       this.pending.set(null);this.result.set({...response,customer_id:original.body.customer_id});this.message.set(this.i.text('Goods return recorded.','تم تسجيل مرتجع البضاعة.'));this.reason='';this.invoiceReference='';this.quantity=1;
@@ -97,4 +106,10 @@ export class GoodsReturns {
     }
     finally{this.saving.set(false);}
   }
+  addReturnLine(){if(this.locked())return;this.returnLines.update(lines=>[...lines,{productId:'',quantity:1,condition:'good'}]);}
+  updateReturnLine(index:number,changes:Partial<{productId:string;quantity:number|null;condition:'good'|'damaged'}>){if(this.locked())return;this.returnLines.update(lines=>lines.map((line,i)=>i===index?{...line,...changes}:line));}
+  removeReturnLine(index:number){if(!this.locked())this.returnLines.update(lines=>lines.filter((_,i)=>i!==index));}
+  lineProduct(productId:string){return this.products().find(line=>line.product_id===productId);}
+  lineQuantityValid(line:{productId:string;quantity:number|null}){const product=this.lineProduct(line.productId);return isWholeSaleQuantity(line.quantity)&&!!product&&line.quantity!*1000<=product.remaining_milli;}
+  creditAll(){let total=0;for(const line of this.returnLines()){if(!this.lineQuantityValid(line))continue;const product=this.lineProduct(line.productId)!;let quantity=line.quantity!*1000;for(const allocation of product.allocations){const take=Math.min(quantity,allocation.remaining_milli);if(take){total+=ratio(allocation.total_fils,allocation.qty_milli,allocation.returned_qty_milli+take)-allocation.returned_refund_fils;quantity-=take;}if(!quantity)break;}}return total;}
 }

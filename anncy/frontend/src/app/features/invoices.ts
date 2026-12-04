@@ -39,6 +39,7 @@ import { InvoiceReceiptProof } from './invoice-receipt-proof';
     <div class="invoice-meta">
       <div class="invoice-bill-to"><small>{{i.text('Billed to','فاتورة إلى')}}</small><b>{{customerName(inv)}}</b></div>
       <div><small>{{i.text('Company','الشركة')}}</small><b>Anncy Flowers</b></div>
+      @if(inv.branch_name_en||inv.branch_name_ar){<div class="invoice-branch"><small>{{i.text('Branch','الفرع')}}</small><b dir="auto">{{i.lang()==='ar'?(inv.branch_name_ar||inv.branch_name_en):(inv.branch_name_en||inv.branch_name_ar)}}</b></div>}
       <div><small>{{i.text('Payment status','حالة الدفع')}}</small><b>{{payment(inv.payment_method)}}</b></div>
       <div><small>{{i.text('Invoice status','حالة الفاتورة')}}</small><span class="invoice-status" [class.is-cancelled]="inv.status==='cancelled'"><span aria-hidden="true"></span>{{inv.status==='cancelled'?i.text('Cancelled','ملغاة'):i.text('Issued','صادرة')}}</span></div>
     </div>

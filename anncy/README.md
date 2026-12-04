@@ -15,7 +15,10 @@ once from `backend`.
 Company SOA includes a direct **Download PDF** action. Each invoice has a
 **Customer receipt proof** field for uploading a photo of the customer's stamped
 invoice; saved photos can also be opened from that invoice's SOA entry.
-Checkout does not require a branch, warehouse or inventory. Company SOA shows outstanding balances,
+Selecting a customer fetches its active branches from the API. Trolley has 19 branches
+and Jamaya Al Multaa City has 5; select one before checkout. Its saved English/Arabic
+name appears on the invoice and printed PDF. Checkout does not require a warehouse
+or inventory. Company SOA shows outstanding balances,
 receipts, return credits and explicit refunds. Goods returns needs only a company, product,
 quantity, date and reason; original sales are matched automatically, retaining invoice references for audit. Other feature
 routes/navigation are commented out and their source/data are retained.
@@ -72,6 +75,7 @@ npm test
 npm run build
 # With both fictional demo servers running, and Edge installed:
 node scripts/simple-pos-browser-check.mjs
+node scripts/customer-branches-browser-check.mjs
 ```
 
 The current browser check exercises customer-specific prices, switching customers, whole-unit quantities, stock-free checkout, invoice PDF, expense entry, retry after lost sale/expense responses, mobile layout and Arabic direction. Artifacts appear in ignored `.qa/`. `browser-check.mjs` retains checks for the suspended broader workflows. Backend tests use an isolated transactional adapter; real Firestore transaction/index behavior and Firebase/R2 access still require cloud tests.

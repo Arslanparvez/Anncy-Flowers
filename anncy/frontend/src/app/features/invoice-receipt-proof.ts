@@ -45,7 +45,10 @@ export class InvoiceReceiptProof {
       const fileId = await firstValueFrom(this.api.upload(file, 'invoice_receipt_proof').pipe(timeout(60000)));
       this.pending.set({ invoiceId, key: crypto.randomUUID(), body: { file_id: fileId, expected_file_id: expected } });
     } catch (error) {
-      this.error.set(apiError(error, this.i.text('Could not upload the stamped invoice. Please choose the photo again.', 'تعذر رفع الفاتورة المختومة. اختر الصورة مجدداً.')));
+      const failure=error as {status?:number};
+      this.error.set(failure.status===503
+        ? this.i.text('File storage is unavailable. Please configure Cloudflare R2 variables and try again.', 'خدمة تخزين الملفات غير متاحة. يرجى إعداد متغيرات Cloudflare R2 ثم المحاولة مرة أخرى.')
+        : apiError(error, this.i.text('Could not upload the stamped invoice. Please choose the photo again.', 'تعذر رفع الفاتورة المختومة. اختر الصورة مجدداً.')));
     } finally { this.uploading.set(false); input.value = ''; }
     if (this.pending()) await this.saveProof();
   }

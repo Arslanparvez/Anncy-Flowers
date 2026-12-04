@@ -114,14 +114,18 @@ class Return(Input):
     reason: str = Field(min_length=3, max_length=500)
 
 
+class CompanyReturnLine(Input):
+    product_id: Id
+    qty_milli: Quantity = Field(multiple_of=1000)
+    condition: Literal["good", "damaged"] = "good"
+
+
 class CompanyReturn(Input):
     customer_id: Id
-    product_id: Id
     invoice_reference: str = Field(min_length=1, max_length=100)
-    qty_milli: Quantity = Field(multiple_of=1000)
-    condition: Literal["good", "damaged"]
     date: Date
     reason: str = Field(min_length=3, max_length=500)
+    items: list[CompanyReturnLine] = Field(default_factory=list, min_length=1, max_length=40)
     expected_refund_fils: Fils | None = None
 
 

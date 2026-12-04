@@ -85,3 +85,36 @@ def customer(ident, db=None, transaction=None):
     if data is None:
         data = next((row for row in CUSTOMERS if row["id"] == ident), None)
     return _public_customer(ident, data) if data and data.get("active", True) else None
+
+
+# Initial database seed only. Branch selection and invoice names read Firestore.
+CUSTOMER_BRANCHES = {
+    "anncy-trolley": [
+        {"id": "trolley-jaber-al-ali", "name_en": "Jaber Al Ali", "name_ar": "جابر العلي"},
+        {"id": "trolley-fintas", "name_en": "Fintas", "name_ar": "الفنطاس"},
+        {"id": "trolley-adan", "name_en": "Adan", "name_ar": "العدان"},
+        {"id": "trolley-hattin", "name_en": "Hattin", "name_ar": "حطين"},
+        {"id": "trolley-sa-1211", "name_en": "SA 1211", "name_ar": "SA 1211"},
+        {"id": "trolley-jaber-al-ahmad", "name_en": "Jaber Al Ahmad", "name_ar": "جابر الأحمد"},
+        {"id": "trolley-zahara", "name_en": "Zahara", "name_ar": "الزهرة"},
+        {"id": "trolley-masayeal", "name_en": "Masayeal", "name_ar": "المسايل"},
+        {"id": "trolley-oyoun", "name_en": "Oyoun", "name_ar": "العيون"},
+        {"id": "trolley-sabahiya", "name_en": "Sabahiya", "name_ar": "الصباحية"},
+        {"id": "trolley-masila", "name_en": "Masila", "name_ar": "المسيلة"},
+        {"id": "trolley-hospital-ship", "name_en": "Hospital Ship", "name_ar": "المستشفى السفينة"},
+        {"id": "trolley-jahara", "name_en": "Jahara", "name_ar": "الجهراء"},
+        {"id": "trolley-sabah-salem", "name_en": "Sabah Salem", "name_ar": "صباح السالم"},
+        {"id": "trolley-salmiya-4", "name_en": "Salmiya - 4", "name_ar": "السالمية - 4"},
+        {"id": "trolley-salmiya-5", "name_en": "Salmiya - 5", "name_ar": "السالمية - 5"},
+        {"id": "trolley-west-abdulla-mubarak", "name_en": "West Abdulla Mubarak", "name_ar": "غرب عبد الله المبارك"},
+        {"id": "trolley-abdulla-mubarak", "name_en": "Abdulla Mubarak", "name_ar": "عبد الله المبارك"},
+        {"id": "trolley-mubarak-al-kabeer", "name_en": "Mubarak Al Kabeer", "name_ar": "مبارك الكبير"},
+    ],
+    "anncy-mutlaa": [
+        {"id": "mutlaa-n6", "name_en": "N6", "name_ar": "N6"},
+        {"id": "mutlaa-n9", "name_en": "N9", "name_ar": "N9"},
+        {"id": "mutlaa-n10", "name_en": "N10", "name_ar": "N10"},
+        {"id": "mutlaa-n11", "name_en": "N11", "name_ar": "N11"},
+        {"id": "mutlaa-n8", "name_en": "N8", "name_ar": "N8"},
+    ],
+}

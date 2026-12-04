@@ -10,13 +10,15 @@ import { apiError } from '../../core/api-error';
 
 interface Product { id: string; name_en: string; name_ar: string; barcode: string; sale_price_fils: number; }
 interface Customer { id: string; name_en: string; name_ar: string; prefix: string; products: Product[]; }
+interface Branch { id: string; customer_id: string; name_en: string; name_ar: string; }
 interface CartLine { p: Product; qty: number | null; quantityTouched: boolean; }
 
 // The inventory-enabled register remains in pos.ts while suspended.
 @Component({ selector: 'app-pos', imports: [FormsModule, RouterLink], templateUrl: './simple-pos.html', styleUrl: './simple-pos.css' })
 export class Pos {
   readonly i=inject(I18n);readonly api=inject(Api);readonly connection=inject(Connection);
-  readonly customers=signal<Customer[]>([]);readonly products=signal<Product[]>([]);
+  readonly customers=signal<Customer[]>([]);readonly availableBranches=signal<Branch[]>([]);readonly products=signal<Product[]>([]);
+  readonly branchesLoading=signal(false);readonly branchesLoaded=signal(false);readonly branchError=signal('');
   readonly cart=signal<CartLine[]>([]);readonly query=signal('');readonly selectedProduct=signal('');
   readonly error=signal('');readonly notice=signal('');readonly loading=signal(false);readonly saving=signal(false);readonly receipt=signal<any>(null);
   readonly validQuantity=isWholeSaleQuantity;
@@ -25,8 +27,9 @@ export class Pos {
   readonly shown=computed(()=>this.products().filter(p=>`${p.name_en} ${p.name_ar} ${p.barcode}`.toLowerCase().includes(this.query().trim().toLowerCase())));
   readonly selected=computed(()=>this.products().find(p=>p.id===this.selectedProduct()));
   readonly subtotal=computed(()=>this.cart().reduce((sum,line)=>sum+(this.validQuantity(line.qty)?line.p.sale_price_fils*line.qty!:0),0));
-  customer='';discountType='none';discountValue:string|number='0';payment='on_account';paymentStatus='unpaid';externalRef='';poNumber='';
+  customer='';branchId='';discountType='none';discountValue:string|number='0';payment='on_account';paymentStatus='unpaid';externalRef='';poNumber='';
   private pending:{body:any;key:string}|null=null;
+  private branchRequest=0;
   constructor(){void this.initialize();}
   currentCustomer(){return this.customers().find(c=>c.id===this.customer);}
   validPayment(){const method=this.pending?.body.payment_method??this.payment;return this.pending?['cash','bank_transfer','cheque','on_account'].includes(method):this.paymentStatus==='unpaid'?method==='on_account':this.paymentStatus==='received'&&['cash','bank_transfer','cheque'].includes(method);}
@@ -40,8 +43,27 @@ export class Pos {
     finally{this.loading.set(false);}
   }
   changeCustomer(id:string){
-    if(this.locked())return;this.customer=id;this.cart.set([]);this.query.set('');this.selectedProduct.set('');this.receipt.set(null);this.error.set('');this.notice.set('');this.externalRef='';this.poNumber='';this.payment='on_account';this.paymentStatus='unpaid';
+    if(this.locked())return;this.customer=id;this.branchId='';this.cart.set([]);this.query.set('');this.selectedProduct.set('');this.receipt.set(null);this.error.set('');this.notice.set('');this.externalRef='';this.poNumber='';this.payment='on_account';this.paymentStatus='unpaid';
     const customer=this.currentCustomer();this.products.set(customer?.products??[]);this.discountType='none';this.discountValue=0;
+    void this.loadBranches();
+  }
+  async loadBranches(){
+    if(this.locked())return;
+    const customerId=this.customer,request=++this.branchRequest;
+    this.branchId='';this.availableBranches.set([]);this.branchesLoaded.set(false);this.branchError.set('');this.branchesLoading.set(!!customerId);
+    if(!customerId)return;
+    try{
+      const branches=await firstValueFrom(this.api.get<Branch[]>(`pos/companies/${encodeURIComponent(customerId)}/branches`).pipe(timeout(20000)));
+      if(request!==this.branchRequest)return;
+      this.availableBranches.set(branches);this.branchesLoaded.set(true);
+    }catch(error){
+      if(request!==this.branchRequest)return;
+      this.branchError.set(apiError(error,this.i.text('Could not load branches. Check the connection and retry.','تعذر تحميل الفروع. تحقق من الاتصال وأعد المحاولة.')));
+    }finally{if(request===this.branchRequest)this.branchesLoading.set(false);}
+  }
+  validBranch(){
+    return !!this.pending||(this.branchesLoaded()&&!this.branchesLoading()&&!this.branchError()
+      &&(!this.availableBranches().length||this.availableBranches().some(branch=>branch.id===this.branchId)));
   }
   add(p:Product){if(this.locked()||!this.customer||!this.products().some(row=>row.id===p.id))return;this.receipt.set(null);this.notice.set('');this.cart.update(rows=>rows.some(x=>x.p.id===p.id)?rows.map(x=>x.p.id===p.id?{...x,qty:this.validQuantity(x.qty)?x.qty!+1:1,quantityTouched:true}:x):[...rows,{p,qty:1,quantityTouched:false}]);}
   readonly unitCount=computed(()=>this.cart().reduce((sum,line)=>sum+(this.validQuantity(line.qty)?line.qty!:0),0));
@@ -59,12 +81,13 @@ export class Pos {
     this.error.set('');this.notice.set('');this.receipt.set(null);this.saving.set(true);
     try{
       if(!this.customer)throw new Error(this.i.text('Select a customer.','اختر العميل.'));
+      if(!this.validBranch())throw new Error(this.branchError()||this.i.text('Wait for branches to load and select a branch.','انتظر تحميل الفروع ثم اختر فرعاً.'));
       if(!this.validPayment())throw new Error(this.i.text('Select the payment status and, if received, its method.','اختر حالة الدفع وطريقته إذا استُلم.'));
       if(!this.pending){
         const discountBps=this.discountType==='percent'?scaled(this.discountValue,2):0;
         const discountFils=this.discountType==='fixed'?scaled(this.discountValue):0;
         if(discountBps>10000||discountFils>this.subtotal())throw new Error(this.i.text('Discount exceeds the sale value.','الخصم يتجاوز قيمة البيع.'));
-        const body={customer_id:this.customer,payment_method:this.payment,
+        const body={customer_id:this.customer,branch_id:this.branchId||null,payment_method:this.payment,
           items:this.cart().map(line=>({product_id:line.p.id,qty_milli:line.qty!*1000,expected_price_fils:line.p.sale_price_fils})),
           discount_type:this.discountType,discount_bps:discountBps,discount_fils:discountFils,expected_total_fils:this.total(),
           ...(this.poNumber.trim()?{po_number:this.poNumber.trim()}:{}),external_ref:this.externalRef.trim()||null};

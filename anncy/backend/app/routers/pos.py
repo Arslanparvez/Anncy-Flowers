@@ -7,6 +7,7 @@ from ..core import current_user
 from ..pos_catalogue import configuration
 from ..services.company_catalogue import CompanyCreate, CompanyPrices, create_company, update_prices
 from ..services import company_names
+from ..services.customer_branches import customer_branches
 
 router = APIRouter(tags=["POS"])
 
@@ -14,6 +15,11 @@ router = APIRouter(tags=["POS"])
 @router.get("/pos/configuration")
 def pos_configuration(user=Depends(current_user)):
     return configuration(core.get_db())
+
+
+@router.get("/pos/companies/{ident}/branches")
+def company_branches(ident: d.Id, user=Depends(current_user)):
+    return customer_branches(ident, core.get_db())
 
 
 @router.post("/pos/companies", status_code=201)
