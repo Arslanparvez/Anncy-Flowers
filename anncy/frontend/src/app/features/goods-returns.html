@@ -68,11 +68,11 @@
     @if(historyFiltersChanged()){<p class="return-filter-note" role="status">{{i.text('Select Show returns to apply the changed dates.','اضغط عرض المرتجعات لتطبيق التواريخ الجديدة.')}}</p>}
     @if(historyError()){<div class="report-error" role="alert">{{historyError()}}</div>}
     <div class="table-scroll"><table class="mobile-records return-journal"><thead><tr>
-      <th>{{i.text('Return','المرتجع')}}</th><th>{{i.text('Branch','الفرع')}}</th>
+      <th>{{i.text('Invoice No.','رقم الفاتورة')}}</th><th>{{i.text('Branch','الفرع')}}</th>
       <th>{{i.text('Total credit','إجمالي الرصيد')}}</th><th>{{i.text('Status','الحالة')}}</th><th><span class="sr-only">{{i.text('Details','التفاصيل')}}</span></th>
     </tr></thead><tbody>
     @for(row of history();track row.id){<tr>
-      <td class="record-title" [attr.data-label]="i.text('Return','المرتجع')"><strong><bdi>{{row.number}}</bdi></strong><small class="block muted"><bdi>{{row.date}}</bdi></small></td>
+      <td class="record-title" [attr.data-label]="i.text('Invoice No.','رقم الفاتورة')"><strong><bdi>{{row.invoice_reference || '—'}}</bdi></strong><small class="block muted"><bdi>{{row.date}}</bdi></small></td>
       <td [attr.data-label]="i.text('Branch','الفرع')"><bdi>{{branchName(row)||'—'}}</bdi></td>
       <td class="return-credit-cell" [attr.data-label]="i.text('Total credit','إجمالي الرصيد')"><bdi>{{i.amount(row.refund_fils)}}</bdi></td>
       <td [attr.data-label]="i.text('Status','الحالة')"><span class="badge">{{i.text('Recorded','مسجّل')}}</span></td>
