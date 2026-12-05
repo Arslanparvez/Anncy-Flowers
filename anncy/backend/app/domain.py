@@ -25,24 +25,14 @@ class SaleItem(Input):
     expected_price_fils: Fils | None = None
 
 
-class Sale(Input):
-    channel_id: Id = "anncy"
-    branch_id: Id | None = None
-    customer_id: Id | None = None
+class InvoicePricing(Input):
     items: list[SaleItem] = Field(min_length=1, max_length=40)
-    payment_method: SalePayment
     discount_type: Literal["none", "percent", "fixed"] = "none"
     discount_bps: Annotated[StrictInt, Field(ge=0, le=10000)] = 0
     discount_fils: Fils = 0
     expected_total_fils: Fils | None = None
-    po_number: str | None = Field(default=None, max_length=100)
-    external_ref: str | None = Field(default=None, max_length=120)
-    local_ref: str | None = Field(default=None, max_length=100)
-
     @model_validator(mode="after")
     def distinct(self):
-        if self.payment_method == "on_account" and not self.customer_id:
-            raise ValueError("On-account sales require a customer/company")
         if len({line.product_id for line in self.items}) != len(self.items):
             raise ValueError("Combine duplicate product lines")
         if self.discount_type != "percent" and self.discount_bps:
@@ -52,8 +42,37 @@ class Sale(Input):
         return self
 
 
+class Sale(InvoicePricing):
+    channel_id: Id = "anncy"
+    branch_id: Id | None = None
+    customer_id: Id | None = None
+    payment_method: SalePayment
+    po_number: str | None = Field(default=None, max_length=100)
+    external_ref: str | None = Field(default=None, max_length=120)
+    local_ref: str | None = Field(default=None, max_length=100)
+
+    @model_validator(mode="after")
+    def validate_account(self):
+        if self.payment_method == "on_account" and not self.customer_id:
+            raise ValueError("On-account sales require a customer/company")
+        return self
+
+
+class InvoiceEdit(Input):
+    expected_revision: Annotated[StrictInt, Field(ge=0)]
+    branch_id: Id | None
+    po_number: str | None = Field(max_length=100)
+    external_ref: str | None = Field(max_length=120)
+    pricing: InvoicePricing | None = None
+    reason: str = Field(min_length=3, max_length=500)
+
+
 class Cancel(Input):
     reason: str = Field(min_length=3, max_length=500)
+
+
+class InvoiceDeletion(Cancel):
+    expected_revision: Annotated[StrictInt, Field(ge=0)]
 
 
 class MarkUnpaid(Input):

@@ -87,6 +87,47 @@ The project files set the API preset and Python 3.12, and the UI preset, product
 
 Create a private bucket with public access disabled. Grant the runtime only the chosen bucket. CORS must allow exact app origins, `PUT`/`GET`/`HEAD`, and `Content-Type`, without `*`. Backend presigned URLs default to 300 seconds and one specific object. Upload validation checks size, declared type, extension and file signature. Uploads go to staging, and validated bytes are promoted to a separate final key, so reusing an unexpired upload URL cannot overwrite an attached final document. File metadata stores a checksum, final object key and safe metadata; download URLs are generated on request.
 
+### Fixing receipt uploads on a deployed website
+
+The local `backend/.env` is not included in a Git deployment. In the Vercel **API
+project**, open **Settings → Environment Variables** and set `R2_ENDPOINT`,
+`R2_BUCKET`, `R2_KEY` (Access Key ID), and `R2_SECRET` (Secret Access Key) for
+**Production**. Include **Preview** if testing a preview deployment. Use the
+working values from the local backend configuration and keep credentials on the
+backend. Redeploy the API after changing variables; existing deployments retain
+their old environment.
+
+In Cloudflare **R2 → your bucket → Settings → CORS Policy**, add the exact frontend
+origin to the existing policy. For example, replace the example origin below with
+the deployed website's origin, preserving any other origins already in use:
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://your-frontend.vercel.app"],
+    "AllowedMethods": ["GET", "PUT", "HEAD"],
+    "AllowedHeaders": ["Content-Type"],
+    "ExposeHeaders": ["ETag"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+Origins have no path or trailing slash. `http://localhost:4200` and
+`http://127.0.0.1:4200` are different origins; allowing one does not allow the other.
+Also include the frontend origin in the API project's `CORS_ORIGINS`.
+
+For a continuing failure, inspect the failed request in the browser's Network
+panel: `/uploads/presign` is the backend authorization step, the R2 `PUT` uploads
+the bytes, and `/uploads/{id}/complete` validates the upload. Read the backend
+response body and deployment logs for API errors. A successful local upload does
+not verify the deployed API's variables or the deployed frontend's bucket access.
+Receipt upload errors preserve the actual API explanation; HTTP 503 alone does
+not establish that R2 variables are missing.
+
+See [Vercel environment variables](https://vercel.com/docs/environment-variables/managing-environment-variables)
+and [Cloudflare R2 CORS](https://developers.cloudflare.com/r2/buckets/cors/).
+
 Configure lifecycle deletion of abandoned `pending/` objects after one day. Final objects are retained; the normal delete API refuses completed attachments. A retention/archival process must be configured after legal/business confirmation. Bucket locks are available but are not equivalent to every S3 Object Lock feature. Do not assume object versioning. Files must be independently backed up before any retention deletion.
 
 File contents are signature-checked, not malware-scanned or fully decoded. PDFs download as attachments. Add an antivirus/quarantine service if the operating threat model requires it; no scan is claimed. R2 upload/download and CORS still require a real-bucket acceptance test.

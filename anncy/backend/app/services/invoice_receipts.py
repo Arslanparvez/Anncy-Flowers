@@ -10,6 +10,9 @@ def attach(invoice_id):
         invoice = work.read("invoices", invoice_id)
         if not core.can_use(work.actor, invoice["channel_id"], invoice.get("branch_id")):
             raise HTTPException(403, "No access to this invoice")
+        state = work.read("invoice_state", invoice_id, required=False) or {}
+        if state.get("deleted"):
+            raise HTTPException(404, "Invoice has been deleted")
         current = work.read("invoice_receipts", invoice_id, required=False)
         if (current or {}).get("file_id") != body.expected_file_id:
             raise HTTPException(409, "Receipt proof changed. Reload the invoice before replacing its photo.")
@@ -38,6 +41,9 @@ def download(invoice_id, actor):
     data = invoice.to_dict()
     if not core.can_use(actor, data["channel_id"], data.get("branch_id")):
         raise HTTPException(403, "No access to this invoice")
+    state = db.collection("invoice_state").document(invoice_id).get().to_dict() or {}
+    if state.get("deleted"):
+        raise HTTPException(404, "Invoice has been deleted")
     proof = db.collection("invoice_receipts").document(invoice_id).get()
     if not proof.exists:
         raise HTTPException(404, "No receipt proof is attached to this invoice")

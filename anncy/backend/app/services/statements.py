@@ -1,4 +1,4 @@
-"""Customer statement from immutable sources, in integer fils and Kuwait dates."""
+"""Customer statement from current invoices and account events, in integer fils and Kuwait dates."""
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
@@ -67,6 +67,8 @@ def _account_events(customer_id: str, end: date):
     invoice_map = {row["id"]: row for row in invoices}
     receipt_proofs = {row["invoice_id"]: row for row in _read(
         db.collection("invoice_receipts").where("customer_id", "==", customer_id), validate=False)}
+    deleted_invoices = {row["invoice_id"] for row in _read(
+        db.collection("invoice_deletions").where("customer_id", "==", customer_id))}
     # New return business dates may be earlier than their recording timestamp.
     # The bounded source read also retains older returns without customer IDs.
     returns = _read(db.collection("returns"), validate=False)
@@ -95,6 +97,8 @@ def _account_events(customer_id: str, end: date):
             "_sort": (event_date.isoformat(), stamp, source["id"], order),
             **metadata,
         }
+        if invoice.get("id") in deleted_invoices:
+            row.update(invoice_deleted=True, receipt_proof=None)
         events.append(row)
 
     for invoice in invoices:

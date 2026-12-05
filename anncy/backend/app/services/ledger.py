@@ -1,8 +1,8 @@
 """Atomic source records, inventory book values and idempotency for all workflows.
 
 Writes are staged until every read and validation completes. The Firestore
-transaction retries the complete function; no network/file side effects occur
-inside it. Issued financial and movement records are never updated or deleted.
+transaction retries the complete function. Invoice corrections preserve the
+issued number and retain the previous values in a separate revision record.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ from firebase_admin import firestore
 from google.api_core.exceptions import Aborted, DeadlineExceeded, ServiceUnavailable
 
 from .. import domain as d
-from ..core import get_db, can_use
+from ..core import get_db, can_use, is_admin
 from .. import pos_catalogue
 from ..expense_vendors import DEFAULT_VENDORS, default_vendor, normalized_name
 from .customer_branches import COLLECTION as CUSTOMER_BRANCH_COLLECTION
@@ -185,6 +185,21 @@ def account(work: Work, customer_id, delta):
     return balance
 
 
+def invoice_totals(lines, pricing: d.InvoicePricing):
+    subtotal = sum(line["gross_fils"] for line in lines)
+    discount = (d.rounded_ratio(subtotal * pricing.discount_bps, 10000)
+                if pricing.discount_type == "percent" else pricing.discount_fils)
+    if discount > subtotal:
+        raise HTTPException(422, "Discount cannot exceed subtotal")
+    total = subtotal - discount
+    if pricing.expected_total_fils is not None and total != pricing.expected_total_fils:
+        raise HTTPException(409, "Invoice total changed; review the pending sale")
+    for line, share in zip(lines, d.allocate(discount, [line["gross_fils"] for line in lines])):
+        line.update(discount_fils=share, total_fils=line["gross_fils"] - share)
+    return {"subtotal_fils": subtotal, "discount_fils": discount, "total_fils": total,
+            "discount_type": pricing.discount_type, "discount_bps": pricing.discount_bps}
+
+
 def sale(work: Work, body: d.Sale):
     simple = body.channel_id == pos_catalogue.CHANNEL_ID
     if simple:
@@ -257,18 +272,11 @@ def sale(work: Work, body: d.Sale):
                       "unit": product.get("unit", "pcs"), "qty_milli": item.qty_milli,
                       "unit_price_fils": unit, "gross_fils": d.rounded_ratio(unit * item.qty_milli, 1000),
                       "cost_fils": cost})
-    subtotal = sum(line["gross_fils"] for line in lines)
-    # Discounts apply only when explicitly included in the sale request.
-    discount = d.rounded_ratio(subtotal * body.discount_bps, 10000) if body.discount_type == "percent" else body.discount_fils
-    if discount > subtotal:
-        raise HTTPException(422, "Discount cannot exceed subtotal")
-    total = subtotal - discount
-    if body.expected_total_fils is not None and total != body.expected_total_fils:
-        raise HTTPException(409, "Invoice total changed; review the pending sale")
+    totals = invoice_totals(lines, body)
+    total = totals["total_fils"]
     if body.payment_method == "on_account":
         account(work, body.customer_id, total)
-    for n, (line, share) in enumerate(zip(lines, d.allocate(discount, [line["gross_fils"] for line in lines]))):
-        line.update(discount_fils=share, total_fils=line["gross_fils"] - share)
+    for n, line in enumerate(lines):
         work.put(f"invoices/{work.id}/lines", f"{n:03d}", line)
     commission = d.rounded_ratio(total * int(channel.get("commission_bps", 0)), 10000)
     record = {
@@ -281,9 +289,8 @@ def sale(work: Work, body: d.Sale):
         "branch_name_en": branch.get("name_en", ""), "branch_name_ar": branch.get("name_ar", ""),
         "customer_name_en": customer["name_en"] if customer else "",
         "customer_name_ar": customer.get("name_ar", "") if customer else "",
-        "lines": lines, "subtotal_fils": subtotal, "discount_fils": discount, "total_fils": total,
+        "lines": lines, **totals,
         "cost_fils": sum(line["cost_fils"] for line in lines), "commission_fils": commission,
-        "discount_type": body.discount_type, "discount_bps": body.discount_bps,
         "payment_method": body.payment_method, "po_number": body.po_number, "external_ref": body.external_ref, "local_ref": body.local_ref,
         "tax_enabled": False,
     }
@@ -339,6 +346,19 @@ def mark_unpaid(invoice_id):
     return run
 
 
+def _reverse_invoice(work, invoice_id, invoice, state, reason):
+    if invoice.get("inventory_tracked", True):
+        for line in invoice["lines"]:
+            work.stock(invoice["warehouse_id"], line["product_id"], line["qty_milli"], "cancellation", line["cost_fils"])
+    payment_method = invoice_payment_view(invoice, state)["payment_method"]
+    if payment_method == "on_account":
+        account(work, invoice["customer_id"], -invoice["total_fils"])
+    work.source("cancellations", {**{k: invoice[k] for k in (
+        "number", "channel_id", "branch_id", "group", "subtotal_fils", "discount_fils", "total_fils", "cost_fils", "commission_fils")},
+        "invoice_id": invoice_id, "customer_id": invoice.get("customer_id"), "reason": reason,
+        "payment_method": payment_method}, invoice_id)
+
+
 def cancellation(invoice_id):
     def run(work: Work, body: d.Cancel):
         invoice = work.read("invoices", invoice_id)
@@ -349,18 +369,34 @@ def cancellation(invoice_id):
             raise HTTPException(403, "No access to this invoice")
         if state["cancelled"] or state.get("returned"):
             raise HTTPException(409, "Invoice already cancelled or has returns")
-        if invoice.get("inventory_tracked", True):
-            for line in invoice["lines"]:
-                work.stock(invoice["warehouse_id"], line["product_id"], line["qty_milli"], "cancellation", line["cost_fils"])
-        payment_method = invoice_payment_view(invoice, state)["payment_method"]
-        if payment_method == "on_account":
-            account(work, invoice["customer_id"], -invoice["total_fils"])
-        work.source("cancellations", {**{k: invoice[k] for k in (
-            "number", "channel_id", "branch_id", "group", "subtotal_fils", "discount_fils", "total_fils", "cost_fils", "commission_fils")},
-            "invoice_id": invoice_id, "customer_id": invoice.get("customer_id"), "reason": body.reason,
-            "payment_method": payment_method}, invoice_id)
+        _reverse_invoice(work, invoice_id, invoice, state, body.reason)
         work.put("invoice_state", invoice_id, {**state, "cancelled": True})
         return {"id": invoice_id, "number": invoice["number"], "status": "cancelled"}
+    return run
+
+
+def can_delete_invoice(invoice, state):
+    return (invoice.get("schema_version") == 2 and not state.get("deleted")
+            and (bool(state.get("cancelled")) or (invoice.get("status", "active") == "active"
+                and not state.get("returned") and not state.get("refund_fils"))))
+
+
+def delete_invoice(invoice_id):
+    def run(work: Work, body: d.InvoiceDeletion):
+        if not is_admin(work.actor):
+            raise HTTPException(403, "Admin access required")
+        invoice = work.read("invoices", invoice_id)
+        state = work.read("invoice_state", invoice_id, required=False)
+        if state is None or not can_delete_invoice(invoice, state):
+            raise HTTPException(409, "This invoice has already been deleted or requires review before deletion")
+        if body.expected_revision != invoice.get("revision", 0):
+            raise HTTPException(409, "This invoice has changed. Reload it before deleting.")
+        if not state.get("cancelled"):
+            _reverse_invoice(work, invoice_id, invoice, state, body.reason)
+        work.put("invoice_state", invoice_id, {**state, "cancelled": True, "deleted": True})
+        work.source("invoice_deletions", {"invoice_id": invoice_id, "number": invoice["number"],
+                    "customer_id": invoice.get("customer_id"), "reason": body.reason}, invoice_id)
+        return {"id": invoice_id, "number": invoice["number"], "status": "deleted"}
     return run
 
 

@@ -1,0 +1,78 @@
+<section class="report-panel invoice-editor no-print" aria-labelledby="invoice-edit-title">
+  <h2 id="invoice-edit-title">{{ i.text('Edit invoice', 'تعديل الفاتورة') }} <bdi>{{ invoice().number }}</bdi></h2>
+  @if (!invoice().pricing_editable) {
+    <p class="muted">{{ i.text('You can update the branch and references. Product and discount edits are available for unpaid invoices without returns or payment corrections.', 'يمكنك تعديل الفرع والمراجع. يتاح تعديل المنتجات والخصومات للفواتير غير المدفوعة التي لا تتضمن مرتجعات أو تصحيحات دفع.') }}</p>
+  }
+  @if (error()) { <p class="report-error" role="alert">{{ error() }}</p> }
+  @if (optionsError()) {
+    <p class="muted" role="status">{{ i.text('Some branch or product options could not load.', 'تعذر تحميل بعض خيارات الفروع أو المنتجات.') }}
+      <button type="button" class="ghost" [disabled]="loading() || saving() || !!pending" (click)="loadOptions()">{{ i.text('Retry loading options', 'إعادة تحميل الخيارات') }}</button>
+    </p>
+  }
+  @let preview = invoice().pricing_editable ? pricing() : null;
+  <form #editForm="ngForm" (ngSubmit)="(pending || editForm.valid) && save()">
+    <fieldset [disabled]="saving() || !!pending">
+      <div class="edit-fields">
+        <label>{{ i.text('Branch', 'الفرع') }}
+          <select name="edit-branch" [(ngModel)]="branchId" [disabled]="loading()">
+            <option value="">{{ i.text('No branch', 'بدون فرع') }}</option>
+            @if (invoice().branch_id; as originalId) {
+              <option [value]="originalId">{{ i.name({name_en: invoice().branch_name_en || originalId, name_ar: invoice().branch_name_ar}) }}</option>
+            }
+            @for (branch of branches(); track branch.id) {
+              @if (branch.id !== invoice().branch_id) { <option [value]="branch.id">{{ i.name(branch) }}</option> }
+            }
+          </select>
+        </label>
+        <label>{{ i.text('P.O. number', 'رقم أمر الشراء') }}<input name="edit-po" [(ngModel)]="poNumber" maxlength="100"></label>
+        <label>{{ i.text('Order reference', 'مرجع الطلب') }}<input name="edit-order-reference" [(ngModel)]="externalRef" maxlength="120"></label>
+      </div>
+      @if (invoice().pricing_editable) {
+        <h3>{{ i.text('Products', 'المنتجات') }}</h3>
+        @for (line of lines; track line.product.id; let index = $index) {
+          <div class="edit-product">
+            <div><b>{{ i.name(line.product) }}</b><small class="muted"><bdi>{{ i.amount(line.product.sale_price_fils) }}</bdi> {{ i.text('per unit', 'للوحدة') }}</small></div>
+            <label>{{ i.text('Quantity', 'الكمية') }}
+              <input type="number" [name]="'edit-quantity-' + line.product.id" [(ngModel)]="line.quantity" min="1" max="1000" step="1" required>
+            </label>
+            <button type="button" class="ghost" [attr.aria-label]="i.text('Remove ', 'إزالة ') + i.name(line.product)" (click)="lines.splice(index, 1)">{{ i.text('Remove', 'إزالة') }}</button>
+          </div>
+        }
+        <div class="edit-add-product">
+          <label>{{ i.text('Add a product', 'إضافة منتج') }}
+            <select name="edit-product" [(ngModel)]="productId" [disabled]="loading() || lines.length >= 40">
+              <option value="">{{ loading() ? i.text('Loading products…', 'جار تحميل المنتجات…') : i.text('Select a product', 'اختر منتجاً') }}</option>
+              @for (product of availableProducts(); track product.id) { <option [value]="product.id">{{ i.name(product) }}</option> }
+            </select>
+          </label>
+          <button type="button" class="ghost" [disabled]="!productId || lines.length >= 40" (click)="addProduct()">{{ i.text('Add product', 'إضافة منتج') }}</button>
+        </div>
+        <div class="edit-fields">
+          <label>{{ i.text('Discount', 'الخصم') }}
+            <select name="edit-discount-type" [(ngModel)]="discountType" (ngModelChange)="discountValue = '0'">
+              <option value="none">{{ i.text('None', 'بدون') }}</option>
+              <option value="percent">{{ i.text('Percentage', 'نسبة مئوية') }}</option>
+              <option value="fixed">{{ i.text('Fixed amount', 'مبلغ ثابت') }}</option>
+            </select>
+          </label>
+          @if (discountType !== 'none') {
+            <label>{{ discountType === 'percent' ? i.text('Discount (%)', 'الخصم (%)') : i.text('Discount (KWD)', 'الخصم (د.ك)') }}
+              <input name="edit-discount-value" [(ngModel)]="discountValue" inputmode="decimal" maxlength="12" required>
+            </label>
+          }
+        </div>
+        @if (!preview) { <p class="muted">{{ i.text('Enter whole quantities and a valid discount. Keep at least one product.', 'أدخل كميات صحيحة وخصماً صالحاً وأبقِ منتجاً واحداً على الأقل.') }}</p> }
+      }
+      <label>{{ i.text('Reason for edit', 'سبب التعديل') }}
+        <input name="edit-reason" [(ngModel)]="reason" minlength="3" maxlength="500" required>
+      </label>
+    </fieldset>
+    <div class="edit-actions">
+      <strong>{{ i.text('Invoice total', 'إجمالي الفاتورة') }} <bdi>{{ i.amount(preview?.expected_total_fils ?? invoice().total_fils) }}</bdi></strong>
+      <button type="button" class="ghost" [disabled]="saving() || !!pending" (click)="closed.emit()">{{ i.text('Close editor', 'إغلاق التعديل') }}</button>
+      <button type="submit" class="primary" [disabled]="saving() || (!pending && (editForm.invalid || reason.trim().length < 3 || (invoice().pricing_editable && !preview) || !hasChanges(preview)))">
+        {{ saving() ? i.text('Saving…', 'جار الحفظ…') : pending ? i.text('Retry save', 'إعادة محاولة الحفظ') : i.text('Save changes', 'حفظ التغييرات') }}
+      </button>
+    </div>
+  </form>
+</section>

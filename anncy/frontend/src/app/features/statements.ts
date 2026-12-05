@@ -12,6 +12,7 @@ interface StatementQuery { customer_id: string; start: string; end: string; }
 interface StatementRow {
   id: string; kind: string; date: string; po_number: string; invoice_number: string;
   invoice_id?: string; return_number: string; payment_number: string; description?: string;
+  invoice_deleted?: boolean;
   debit_fils: number; credit_fils: number; balance_fils: number; payment_method?: string; payment_reversed?: boolean; receipt_file_id?: string;
   receipt_proof?: { file_id: string; filename: string } | null;
 }

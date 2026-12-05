@@ -1,31 +1,45 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectorRef, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { firstValueFrom, timeout } from 'rxjs';
 import { Api } from '../core/api.service';
 import { I18n } from '../core/i18n.service';
 import { businessDate, formatQuantity } from '../core/money';
 import { apiError } from '../core/api-error';
 import { InvoiceReceiptProof } from './invoice-receipt-proof';
+import { InvoiceEditor } from './invoice-editor';
+
+interface InvoiceConfirmation {
+  action: 'cancel' | 'delete';
+  invoiceId: string;
+  number: string;
+  revision: number;
+  reason: string;
+}
 
 @Component({
   selector:'app-invoices',
-  imports:[FormsModule,RouterLink,InvoiceReceiptProof],
-  styleUrl:'./invoices.css',
+  imports:[FormsModule,RouterLink,InvoiceReceiptProof,InvoiceEditor],
+  styleUrls:['./invoices.css', './invoice-confirmation.css'],
   template:`
 <div class="invoice-workspace">
 <header class="page-heading no-print">
   <div><p class="eyebrow">{{i.text('SALES & BILLING','المبيعات والفوترة')}}</p><h1>{{invoice()?invoice().number:detailId()?i.text('Invoice','الفاتورة'):i.text('Invoices','الفواتير')}}</h1><p class="muted">{{detailId()?i.text('A clear record of every detail.','سجل واضح لجميع التفاصيل.'):i.text('Your sales, organised. Every invoice in one place.','مبيعاتك منظمة. جميع الفواتير في مكان واحد.')}}</p></div>
   <div class="invoice-heading-actions">
-    @if(invoice()){<button class="primary invoice-print" [disabled]="loading()||correctionLocked()" (click)="print()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3h10v5M7 17H4V9h16v8h-3M7 14h10v7H7zM17 11h.01"/></svg>{{i.text('Print / Save as PDF','طباعة / حفظ PDF')}}</button>}
+    @if(invoice()){
+      @if(invoice().editable&&!editing()){<button type="button" class="ghost" [disabled]="loading()||busy()||correctionLocked()||!!deletePending()" (click)="startEdit()">{{i.text('Edit invoice','تعديل الفاتورة')}}</button>}
+      <button class="primary invoice-print" [disabled]="loading()||correctionLocked()||editing()||!!deletePending()" (click)="print()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3h10v5M7 17H4V9h16v8h-3M7 14h10v7H7zM17 11h.01"/></svg>{{i.text('Print / Save as PDF','طباعة / حفظ PDF')}}</button>
+    }
     @else if(!detailId()){<a class="invoice-new-sale" routerLink="/pos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{i.text('New sale','بيع جديد')}}</a>}
   </div>
 </header>
 @if(error()){<div class="report-error no-print" role="alert">{{error()}}</div>}
+@if(editNotice()){<div class="success-message no-print" role="status">{{editNotice()}}</div>}
 @if(correctionNotice()){<div class="success-message unpaid-correction-result no-print" role="status">{{correctionNotice()}}</div>}
 @if(loading()){<p class="invoice-loading no-print" role="status"><span aria-hidden="true"></span>{{i.text('Loading invoices…','جار تحميل الفواتير…')}}</p>}
 
 @if(invoice();as inv){
+  @if(editing()){<app-invoice-editor [invoice]="inv" (saved)="finishEdit($event)" (closed)="finishEdit()" />}
   <div class="invoice-detail-toolbar no-print">
     <a class="report-back" routerLink="/invoices"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6M9 12h6M9 16h4"/></svg>{{i.text('All invoices','كل الفواتير')}}</a>
     <span class="invoice-saved"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>{{i.text('Saved invoice','فاتورة محفوظة')}}</span>
@@ -60,9 +74,41 @@ import { InvoiceReceiptProof } from './invoice-receipt-proof';
     </div>
     <footer class="invoice-footer"><span>ANNCY FLOWERS</span><small>{{i.text('Kuwait · All amounts in Kuwaiti dinars','الكويت · جميع المبالغ بالدينار الكويتي')}}</small></footer>
   </article>
+  @if(!editing()){
   <app-invoice-receipt-proof [invoiceId]="inv.id" [proof]="inv.receipt_proof||null" />
-  @if(canMarkUnpaid()||correctionPending()){<section class="report-panel unpaid-correction-panel no-print"><h2>{{i.text('Payment not received?','لم تُستلم الدفعة؟')}}</h2><p class="muted">{{i.text('This invoice was recorded as paid at checkout. If no payment was received, mark it unpaid to restore the amount due in Company SOA.','سُجلت هذه الفاتورة مدفوعة عند البيع. إذا لم تُستلم الدفعة، سجّلها غير مدفوعة لإعادة المبلغ المستحق إلى كشف حساب الشركة.')}}</p><form #unpaidForm="ngForm" (ngSubmit)="(unpaidForm.valid||correctionPending())&&markUnpaid()"><div class="scope-bar"><label>{{i.text('Correction reason','سبب التصحيح')}}<input name="unpaid-correction-reason" [(ngModel)]="correctionReason" minlength="3" maxlength="500" [disabled]="correctionLocked()||busy()||loading()" [placeholder]="i.text('Explain why the checkout payment was entered incorrectly','وضّح سبب تسجيل الدفعة بالخطأ')" required></label><button type="submit" class="primary" [disabled]="correctionSaving()||busy()||loading()||(!correctionPending()&&unpaidForm.invalid)">{{correctionSaving()?i.text('Saving correction…','جار حفظ التصحيح…'):correctionPending()?i.text('Retry unpaid correction','إعادة محاولة تصحيح عدم الدفع'):i.text('Mark as unpaid','تسجيل كغير مدفوع')}}</button></div></form><p class="muted">{{correctionPending()?i.text('The result is unconfirmed. Retry these original details to avoid a duplicate correction.','النتيجة غير مؤكدة. أعد المحاولة بالبيانات الأصلية لتجنب تكرار التصحيح.'):i.text('An audited correction will reverse the recorded checkout payment. Record the actual payment in Company SOA when it is received.','سيعكس تصحيح موثق دفعة البيع المسجلة. سجّل الدفعة الفعلية في كشف حساب الشركة عند استلامها.')}}</p></section>}
-  @if(inv.status!=='cancelled'){<details class="invoice-cancel-panel no-print"><summary>{{i.text('Cancel this invoice','إلغاء هذه الفاتورة')}}</summary><div class="invoice-cancel-body"><div><h2>{{i.text('Cancel issued invoice','إلغاء الفاتورة الصادرة')}}</h2><p class="muted">{{i.text('The invoice number stays reserved. Any outstanding amount is reversed.','يبقى رقم الفاتورة محجوزاً ويُعكس أي مبلغ مستحق.')}}</p></div><label>{{i.text('Cancellation reason','سبب الإلغاء')}}<input name="invoice-cancellation-reason" [(ngModel)]="reason" minlength="3" maxlength="500" [disabled]="busy()||correctionLocked()"></label><button class="danger" [disabled]="busy()||correctionLocked()||reason.trim().length<3" (click)="cancel()">{{i.text('Cancel invoice','إلغاء الفاتورة')}}</button></div></details>}
+  @if((canMarkUnpaid()||correctionPending())&&!deletePending()){<section class="report-panel unpaid-correction-panel no-print"><h2>{{i.text('Payment not received?','لم تُستلم الدفعة؟')}}</h2><p class="muted">{{i.text('This invoice was recorded as paid at checkout. If no payment was received, mark it unpaid to restore the amount due in Company SOA.','سُجلت هذه الفاتورة مدفوعة عند البيع. إذا لم تُستلم الدفعة، سجّلها غير مدفوعة لإعادة المبلغ المستحق إلى كشف حساب الشركة.')}}</p><form #unpaidForm="ngForm" (ngSubmit)="(unpaidForm.valid||correctionPending())&&markUnpaid()"><div class="scope-bar"><label>{{i.text('Correction reason','سبب التصحيح')}}<input name="unpaid-correction-reason" [(ngModel)]="correctionReason" minlength="3" maxlength="500" [disabled]="correctionLocked()||busy()||loading()" [placeholder]="i.text('Explain why the checkout payment was entered incorrectly','وضّح سبب تسجيل الدفعة بالخطأ')" required></label><button type="submit" class="primary" [disabled]="correctionSaving()||busy()||loading()||(!correctionPending()&&unpaidForm.invalid)">{{correctionSaving()?i.text('Saving correction…','جار حفظ التصحيح…'):correctionPending()?i.text('Retry unpaid correction','إعادة محاولة تصحيح عدم الدفع'):i.text('Mark as unpaid','تسجيل كغير مدفوع')}}</button></div></form><p class="muted">{{correctionPending()?i.text('The result is unconfirmed. Retry these original details to avoid a duplicate correction.','النتيجة غير مؤكدة. أعد المحاولة بالبيانات الأصلية لتجنب تكرار التصحيح.'):i.text('An audited correction will reverse the recorded checkout payment. Record the actual payment in Company SOA when it is received.','سيعكس تصحيح موثق دفعة البيع المسجلة. سجّل الدفعة الفعلية في كشف حساب الشركة عند استلامها.')}}</p></section>}
+  @if(inv.status!=='cancelled'&&!deletePending()){<details class="invoice-cancel-panel no-print"><summary>{{i.text('Cancel this invoice','إلغاء هذه الفاتورة')}}</summary><div class="invoice-cancel-body"><div><h2>{{i.text('Cancel issued invoice','إلغاء الفاتورة الصادرة')}}</h2><p class="muted">{{i.text('The invoice number stays reserved. Any outstanding amount is reversed.','يبقى رقم الفاتورة محجوزاً ويُعكس أي مبلغ مستحق.')}}</p></div><label>{{i.text('Cancellation reason','سبب الإلغاء')}}<input name="invoice-cancellation-reason" [(ngModel)]="reason" minlength="3" maxlength="500" [disabled]="busy()||correctionLocked()"></label><button type="button" class="danger" [disabled]="busy()||correctionLocked()||reason.trim().length<3" (click)="openConfirmation(invoiceConfirmation,'cancel')">{{i.text('Cancel invoice','إلغاء الفاتورة')}}</button></div></details>}
+  @if(inv.deletable){
+    <details class="invoice-cancel-panel no-print">
+      <summary>{{i.text('Delete this invoice','حذف هذه الفاتورة')}}</summary>
+      <form class="invoice-cancel-body" (ngSubmit)="openConfirmation(invoiceConfirmation,'delete')">
+        <div>
+          <h2>{{i.text('Delete invoice','حذف الفاتورة')}} <bdi>{{inv.number}}</bdi></h2>
+          <p class="muted">{{i.text('The invoice is removed from the journal. Its number and accounting history are retained.','تُزال الفاتورة من السجل مع الاحتفاظ برقمها وسجلها المحاسبي.')}}</p>
+          @if(inv.status!=='cancelled'&&inv.payment_method!=='on_account'){
+            <p class="muted">{{i.text('Deleting also records a reversal of the checkout payment.','يؤدي الحذف أيضاً إلى تسجيل عكس الدفعة المحصّلة عند البيع.')}}</p>
+          }
+        </div>
+        <label>{{i.text('Reason for deletion','سبب الحذف')}}<input name="invoice-delete-reason" [(ngModel)]="deleteReason" minlength="3" maxlength="500" [disabled]="busy()||correctionLocked()||!!deletePending()" required></label>
+        <button type="submit" class="danger" [disabled]="busy()||correctionLocked()||loading()||(!deletePending()&&deleteReason.trim().length<3)">
+          {{busy()?i.text('Deleting…','جار الحذف…'):deletePending()?i.text('Retry deletion','إعادة محاولة الحذف'):i.text('Delete invoice','حذف الفاتورة')}}
+        </button>
+      </form>
+    </details>
+  }
+  }
+<dialog #invoiceConfirmation class="invoice-confirmation no-print" aria-labelledby="invoice-confirmation-title" aria-describedby="invoice-confirmation-description" (close)="onConfirmationClosed(invoiceConfirmation)">
+  @let confirmation = invoiceAction();
+  @let deleting = confirmation?.action === 'delete';
+  <h2 id="invoice-confirmation-title">{{deleting ? i.text('Delete invoice','حذف الفاتورة') : i.text('Cancel invoice','إلغاء الفاتورة')}} <bdi>{{confirmation?.number}}</bdi>{{i.text('?','؟')}}</h2>
+  <p id="invoice-confirmation-description">{{deleting
+    ? i.text('The invoice will be removed from the journal. Its number and accounting history will be retained.','ستُزال الفاتورة من السجل مع الاحتفاظ برقمها وسجلها المحاسبي.')
+    : i.text('The invoice will be marked cancelled. Its number stays reserved and any outstanding amount is reversed.','ستُسجّل الفاتورة كملغاة، وسيبقى رقمها محجوزاً ويُعكس أي مبلغ مستحق.')}}</p>
+  <div class="invoice-confirmation-actions">
+    <button type="button" class="ghost" autofocus (click)="invoiceConfirmation.close('keep')">{{i.text('Keep invoice','الإبقاء على الفاتورة')}}</button>
+    <button type="button" class="danger" (click)="invoiceConfirmation.close('confirm')">{{deleting ? i.text('Delete invoice','حذف الفاتورة') : i.text('Cancel invoice','إلغاء الفاتورة')}}</button>
+  </div>
+</dialog>
 } @else if(detailId()) {
   @if(!loading()){<section class="report-panel invoice-unavailable no-print"><div class="invoice-empty-symbol"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6zM14 3v5h5M12 11v4M12 18h.01"/></svg></div><h2>{{i.text('This invoice could not be opened','تعذر فتح هذه الفاتورة')}}</h2><p class="muted">{{i.text('Check the connection or invoice reference, then try again.','تحقق من الاتصال أو مرجع الفاتورة، ثم أعد المحاولة.')}}</p><div class="invoice-empty-actions"><button class="primary" (click)="load()">{{i.text('Try again','إعادة المحاولة')}}</button><a routerLink="/invoices">{{i.text('Browse issued invoices','تصفح الفواتير الصادرة')}}</a></div></section>}
 } @else {
@@ -94,6 +140,13 @@ export class Invoices {
   i=inject(I18n);api=inject(Api);route=inject(ActivatedRoute);invoice=signal<any>(null);rows=signal<any[]>([]);cursor=signal<string|null>(null);error=signal('');loading=signal(false);busy=signal(false);reason='';start=businessDate().slice(0,7)+'-01';end=businessDate();qty=formatQuantity;
   readonly detailId=signal<string|null>(null);readonly query=signal('');readonly hasLoaded=signal(false);readonly appliedRange=signal<{start:string;end:string}|null>(null);
   readonly correctionSaving=signal(false);readonly correctionNotice=signal('');
+  readonly editing = signal(false);
+  readonly editNotice = signal('');
+  readonly invoiceAction = signal<InvoiceConfirmation | null>(null);
+  private readonly router = inject(Router);
+  private readonly changeDetector = inject(ChangeDetectorRef);
+  readonly deletePending = signal<{ invoiceId: string; key: string; body: { expected_revision: number; reason: string } } | null>(null);
+  deleteReason = '';
   readonly correctionPending=signal<{invoiceId:string;key:string;body:{reason:string;expected_total_fils:number}}|null>(null);
   readonly correctionLocked=computed(()=>this.correctionSaving()||!!this.correctionPending());
   correctionReason='';
@@ -108,16 +161,32 @@ export class Invoices {
   customerName(row:any){const name=this.i.lang()==='ar'?(row.customer_name_ar||row.customer_name_en||row.channel_name_ar||row.channel_name_en):(row.customer_name_en||row.channel_name_en);return name||this.i.text('Walk-in customer','عميل نقدي');}
   customerInitials(row:any){return this.customerName(row).trim().split(/\s+/).slice(0,2).map((word:string)=>word[0]).join('').toUpperCase();}
   private cancelKey=crypto.randomUUID();private request=0;private activeDetail:string|null=null;
-  constructor(){this.route.paramMap.subscribe(()=>void this.load());}
+  constructor(){
+    const deletedNumber = this.router.currentNavigation()?.extras.state?.['deletedInvoiceNumber'];
+    if (typeof deletedNumber === 'string') this.editNotice.set(this.i.text(`Invoice ${deletedNumber} deleted.`, `تم حذف الفاتورة ${deletedNumber}.`));
+    this.route.paramMap.subscribe(()=>void this.load());
+  }
   payment(value:string){return value==='on_account'?this.i.text('Unpaid / payment pending','غير مدفوع / بانتظار الدفع'):value==='cash'?this.i.text('Cash · received','نقداً · مستلم'):value==='cheque'?this.i.text('Cheque · received','شيك · مستلم'):value==='bank_transfer'?this.i.text('Bank transfer · received','تحويل بنكي · مستلم'):this.i.text('Not recorded','غير مسجل');}
-  print(){if(this.invoice()&&!this.loading()&&!this.correctionLocked())window.print();}
+  print(){if(this.invoice()&&!this.loading()&&!this.correctionLocked()&&!this.editing()&&!this.deletePending())window.print();}
+  startEdit() {
+    if (!this.invoice()?.editable || this.loading() || this.busy() || this.correctionLocked() || this.deletePending()) return;
+    this.error.set('');
+    this.editNotice.set('');
+    this.correctionNotice.set('');
+    this.editing.set(true);
+  }
+  async finishEdit(number?: string) {
+    this.editing.set(false);
+    if (number) this.editNotice.set(this.i.text(`Invoice ${number} updated.`, `تم تحديث الفاتورة ${number}.`));
+    await this.load();
+  }
   canMarkUnpaid(){const invoice=this.invoice();return !!invoice&&invoice.inventory_tracked===false&&!!invoice.customer_id&&invoice.status!=='cancelled'&&!invoice.state?.payment_correction&&['cash','bank_transfer','cheque'].includes(invoice.payment_method);}
   rangeChanged(){const range=this.appliedRange();return !!range&&(range.start!==this.start||range.end!==this.end);}
   filtered(){const query=this.query().trim().toLowerCase();return this.rows().filter(row=>!query||[row.number,row.customer_name_en,row.customer_name_ar,row.channel_name_en,row.channel_name_ar,row.branch_name_en,row.branch_name_ar].join(' ').toLowerCase().includes(query));}
   async load(more=false){
     if(this.correctionPending())return;
     const id=this.route.snapshot.paramMap.get('id');this.detailId.set(id);
-    if(id!==this.activeDetail){this.activeDetail=id;this.cancelKey=crypto.randomUUID();this.reason='';this.correctionReason='';this.correctionNotice.set('');}
+    if(id!==this.activeDetail){this.activeDetail=id;this.cancelKey=crypto.randomUUID();this.reason='';this.correctionReason='';this.correctionNotice.set('');this.editing.set(false);this.editNotice.set('');this.deleteReason='';this.deletePending.set(null);this.invoiceAction.set(null);}
     if(!id&&more&&!this.cursor())return;
     const range=more?this.appliedRange():{start:this.start,end:this.end};
     if(!id&&(!range||!/^\d{4}-\d{2}-\d{2}$/.test(range.start)||!/^\d{4}-\d{2}-\d{2}$/.test(range.end)||range.end<range.start||Date.parse(range.end)-Date.parse(range.start)>366*86400000)){
@@ -136,7 +205,7 @@ export class Invoices {
     finally{if(request===this.request)this.loading.set(false);}
   }
   async markUnpaid(){
-    if(this.correctionSaving()||this.busy()||this.loading())return;
+    if(this.correctionSaving()||this.busy()||this.loading()||this.deletePending())return;
     this.error.set('');this.correctionNotice.set('');
     try{
       if(!this.correctionPending()){
@@ -156,5 +225,74 @@ export class Invoices {
       this.error.set(message);
     }finally{this.correctionSaving.set(false);}
   }
-  async cancel(){if(this.busy()||this.correctionLocked())return;if(!confirm(this.i.text('Cancel this invoice? Its number will stay reserved.','إلغاء هذه الفاتورة مع إبقاء رقمها محجوزاً؟')))return;this.busy.set(true);this.error.set('');try{await firstValueFrom(this.api.post(`invoices/${this.invoice().id}/cancel`,{reason:this.reason},this.cancelKey));await this.load();}catch(e:any){this.error.set(apiError(e,this.i.text('Cancellation failed.','فشل الإلغاء.')));}finally{this.busy.set(false);}}
+  openConfirmation(dialog: HTMLDialogElement, action: InvoiceConfirmation['action']) {
+    const invoice = this.invoice();
+    if (!invoice || dialog.open || this.invoiceAction() || this.busy() || this.loading() || this.correctionLocked() || this.editing()) return;
+    if (action === 'delete' && !invoice.deletable) return;
+    if (action === 'cancel' && (invoice.status === 'cancelled' || this.deletePending())) return;
+    if (action === 'delete' && this.deletePending()) {
+      void this.deleteInvoice();
+      return;
+    }
+    const reason = (action === 'delete' ? this.deleteReason : this.reason).trim();
+    if (reason.length < 3 || reason.length > 500) return;
+    this.invoiceAction.set({ action, invoiceId: invoice.id, number: invoice.number, revision: invoice.revision ?? 0, reason });
+    this.changeDetector.detectChanges();
+    dialog.returnValue = '';
+    dialog.showModal();
+  }
+
+  onConfirmationClosed(dialog: HTMLDialogElement) {
+    const confirmation = this.invoiceAction();
+    this.invoiceAction.set(null);
+    if (dialog.returnValue !== 'confirm' || !confirmation || this.detailId() !== confirmation.invoiceId) return;
+    if (confirmation.action === 'cancel') void this.cancelInvoice(confirmation);
+    else void this.deleteInvoice(confirmation);
+  }
+
+  private async cancelInvoice(confirmation: InvoiceConfirmation) {
+    if (this.busy() || this.correctionLocked() || this.deletePending()) return;
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      await firstValueFrom(this.api.post(`invoices/${encodeURIComponent(confirmation.invoiceId)}/cancel`,
+        { reason: confirmation.reason }, this.cancelKey));
+      if (this.detailId() === confirmation.invoiceId) await this.load();
+    } catch (error) {
+      if (this.detailId() === confirmation.invoiceId) this.error.set(apiError(error, this.i.text('Cancellation failed.','فشل الإلغاء.')));
+    } finally {
+      this.busy.set(false);
+    }
+  }
+
+  private async deleteInvoice(confirmation?: InvoiceConfirmation) {
+    if (this.busy() || this.loading() || this.correctionLocked() || this.editing()) return;
+    const invoice = this.invoice();
+    if (!invoice?.deletable) return;
+    if (!this.deletePending()) {
+      if (!confirmation) return;
+      this.deletePending.set({ invoiceId: confirmation.invoiceId, key: crypto.randomUUID(),
+        body: { expected_revision: confirmation.revision, reason: confirmation.reason } });
+    }
+    const request = this.deletePending()!;
+    this.busy.set(true);
+    this.error.set('');
+    try {
+      const result = await firstValueFrom(this.api.post<{ number: string }>(
+        `invoices/${encodeURIComponent(request.invoiceId)}/delete`, request.body, request.key,
+      ).pipe(timeout(20000)));
+      if (this.detailId() !== request.invoiceId) return;
+      this.deletePending.set(null);
+      await this.router.navigate(['/invoices'], { replaceUrl: true, state: { deletedInvoiceNumber: result.number } });
+    } catch (error) {
+      if (this.detailId() !== request.invoiceId) return;
+      const { status = 0 } = error as { status?: number };
+      if (status > 0 && status < 500 && status !== 408 && status !== 429) this.deletePending.set(null);
+      this.error.set(this.deletePending()
+        ? this.i.text('Deletion could not be confirmed. Retry the same request.', 'تعذر تأكيد الحذف. أعد المحاولة بالطلب نفسه.')
+        : apiError(error, this.i.text('Could not delete the invoice.', 'تعذر حذف الفاتورة.')));
+    } finally {
+      this.busy.set(false);
+    }
+  }
 }

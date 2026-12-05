@@ -6,9 +6,10 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 
 from .. import domain as d
-from ..core import current_user, get_db
+from ..core import admin_only, current_user, get_db, is_admin
 from ..expense_vendors import DEFAULT_VENDORS
 from ..services import ledger as l
+from ..services.invoice_edits import edit_invoice, edit_permissions
 
 router = APIRouter(tags=["business operations"])
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=120)]
@@ -22,6 +23,11 @@ def invoice(body: d.Sale, idempotency_key: Key, user=Depends(current_user)):
 @router.post("/invoices/{invoice_id}/cancel")
 def cancel(invoice_id: d.Id, body: d.Cancel, idempotency_key: Key, user=Depends(current_user)):
     return l.execute(f"invoice.cancel:{invoice_id}", body, user, idempotency_key, l.cancellation(invoice_id))
+
+
+@router.post("/invoices/{invoice_id}/delete")
+def delete_invoice(invoice_id: d.Id, body: d.InvoiceDeletion, idempotency_key: Key, user=Depends(admin_only)):
+    return l.execute(f"invoice.delete:{invoice_id}", body, user, idempotency_key, l.delete_invoice(invoice_id))
 
 
 @router.post("/invoices/{invoice_id}/mark-unpaid")
@@ -42,10 +48,19 @@ def invoice_detail(invoice_id: d.Id, user=Depends(current_user)):
     if not l.can_use(user, invoice["channel_id"], invoice["branch_id"]):
         raise HTTPException(403, "No access to invoice")
     state = document("invoice_state", invoice_id) if invoice.get("schema_version") == 2 else {}
+    if state.get("deleted"):
+        raise HTTPException(404, "Invoice has been deleted")
     proof = get_db().collection("invoice_receipts").document(invoice_id).get()
     return {**invoice, **l.invoice_payment_view(invoice, state), "state": state,
+            **edit_permissions(invoice, state),
+            "deletable": is_admin(user) and l.can_delete_invoice(invoice, state),
             "receipt_proof": proof.to_dict() if proof.exists else None,
             "status": "cancelled" if state.get("cancelled") else invoice.get("status", "active")}
+
+
+@router.post("/invoices/{invoice_id}/edit")
+def update_invoice(invoice_id: d.Id, body: d.InvoiceEdit, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute(f"invoice.edit:{invoice_id}", body, user, idempotency_key, edit_invoice(invoice_id))
 
 
 @router.post("/invoices/{invoice_id}/receipt-proof")
@@ -88,6 +103,8 @@ def invoices(start: date, end: date, limit: int = Query(100, ge=1, le=200), afte
     for record in result["items"]:
         if l.can_use(user, record["channel_id"], record["branch_id"]):
             state = get_db().collection("invoice_state").document(record["id"]).get().to_dict() or {}
+            if state.get("deleted"):
+                continue
             visible.append({**record, **l.invoice_payment_view(record, state),
                             "status": "cancelled" if state.get("cancelled") else record.get("status", "active")})
     return {**result, "items": visible}

@@ -1,0 +1,21 @@
+.invoice-editor { padding: 23px; margin-block-end: 18px; }
+h2 { margin: 0 0 8px; font-size: 1.15rem; }
+h3 { margin: 12px 0 0; font-size: .95rem; }
+fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
+.edit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 0 12px; }
+label { min-width: 0; }
+.edit-product, .edit-add-product { display: grid; gap: 12px; align-items: end; }
+.edit-product { grid-template-columns: minmax(0, 1fr) minmax(90px, 140px) auto; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.edit-product label, .edit-add-product label { margin: 0; }
+.edit-product small { display: block; }
+.edit-product b { overflow-wrap: anywhere; }
+.edit-add-product { grid-template-columns: minmax(0, 1fr) auto; margin-block: 14px 8px; }
+.edit-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-block-start: 14px; }
+.edit-actions strong { margin-inline-end: auto; }
+.edit-actions button, .edit-product button, .edit-add-product button { min-height: 46px; }
+@media (max-width: 520px) {
+  .invoice-editor { padding: 16px; }
+  .edit-product { grid-template-columns: minmax(0, 1fr) auto; }
+  .edit-product > div { grid-column: 1 / -1; }
+  .edit-actions strong { width: 100%; }
+}
