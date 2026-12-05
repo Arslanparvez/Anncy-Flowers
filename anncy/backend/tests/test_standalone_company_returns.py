@@ -150,3 +150,49 @@ def test_journal_paginates_returns_without_splitting_their_products(setup):
     assert len(first["items"][0]["items"]) == len(second["items"][0]["items"]) == 2
     assert first["items"][0]["id"] != second["items"][0]["id"]
     assert second["next_cursor"] is None
+
+
+def test_edit_return_preserves_number_and_saved_price_and_replaces_its_credit(setup):
+    db, client = setup
+    file_id = "return-receipt-original"
+    db.collection("file_metadata").document(file_id).set({"purpose": "goods_return_receipt", "status": "ready",
+        "uploaded_by": ACTOR["id"], "original_filename": "receipt.pdf"})
+    saved = post(client, body(receipt_file_id=file_id)).json()
+    return_id = saved["id"]
+    db.collection("pos_company_catalogues").document(CUSTOMER).set({
+        "name_en": "Multaa", "prefix": "MLT", "products": [
+            {"id": "mutlaa-zohour-banch", "name_en": "Flowers by the bunch", "sale_price_fils": 8000},
+        ],
+    })
+    db.collection("pos_customer_branches").document("mutlaa-n6").set({"customer_id": CUSTOMER, "name_en": "N6"})
+    query = {"customer_id": CUSTOMER, "start": str(TODAY), "end": str(TODAY)}
+    original = client.get("/company-returns/journal", params=query).json()["items"][0]
+    assert original["editable"] and original["revision"] == 0
+    assert original["items"][0]["product_id"] == "mutlaa-zohour-banch"
+
+    path = f"/company-returns/{return_id}/edit"
+    changes = body(expected_revision=0, branch_id="mutlaa-n6", invoice_reference="BILL-123", expected_refund_fils=4500,
+                   items=[{"product_id": "mutlaa-zohour-banch", "qty_milli": 1000, "condition": "damaged"}])
+    headers = {"Idempotency-Key": "edit-return-credit"}
+    response = client.post(path, json=changes, headers=headers)
+    assert response.status_code == 200, response.text
+    edited = response.json()
+    assert (edited["id"], edited["number"], edited["revision"]) == (return_id, saved["number"], 1)
+    assert edited["refund_fils"] == 4500 and edited["balance_fils"] == -4500
+    assert edited["receipt_filename"] == "receipt.pdf"
+    assert client.post(path, json=changes, headers=headers).json() == edited
+    assert client.post(path, json=changes, headers={"Idempotency-Key": "stale-return-edit"}).status_code == 409
+    journal = client.get("/company-returns/journal", params=query).json()["items"]
+    assert len(journal) == 1 and len(journal[0]["items"]) == 1
+    assert journal[0]["editable"] and journal[0]["revision"] == 1
+    assert journal[0]["invoice_reference"] == "BILL-123" and journal[0]["branch_id"] == "mutlaa-n6"
+    assert journal[0]["items"][0]["condition"] == "damaged"
+    assert db.data[f"customer_account_balances/{CUSTOMER}"]["balance_fils"] == -4500
+    assert statements.statement(CUSTOMER, TODAY, TODAY)["closing_balance_fils"] == -4500
+
+    receipt_removed = client.post(path, json={**changes, "expected_revision": 1, "remove_receipt": True},
+                                  headers={"Idempotency-Key": "remove-return-receipt"})
+    assert receipt_removed.status_code == 200, receipt_removed.text
+    assert "receipt_filename" not in receipt_removed.json()
+    assert db.data[f"file_metadata/{file_id}"]["return_group_id"] is None
+    assert client.get(f"/company-returns/{return_id}/receipt/download-url").status_code == 404

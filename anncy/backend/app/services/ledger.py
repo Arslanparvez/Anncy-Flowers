@@ -597,8 +597,25 @@ def company_return(work: Work, body: d.CompanyReturn):
     return result
 
 
-def standalone_company_return(work: Work, body: d.StandaloneCompanyReturn):
-    """Credit returned quantities at the customer's saved catalogue prices."""
+def edit_standalone_company_return(return_id):
+    def run(work: Work, body: d.StandaloneCompanyReturnEdit):
+        previous = work.read("company_returns", return_id)
+        if not can_use(work.actor, previous.get("channel_id") or pos_catalogue.CHANNEL_ID, previous.get("branch_id")):
+            raise HTTPException(403, "No access to this goods return")
+        if previous.get("standalone_company_return") is not True:
+            raise HTTPException(409, "This goods return is linked to a sale and cannot be edited here")
+        if previous.get("customer_id") != body.customer_id:
+            raise HTTPException(422, "The company on a recorded goods return cannot change")
+        if previous.get("revision", 0) != body.expected_revision:
+            raise HTTPException(409, "This goods return has changed. Reload the records before editing again.")
+        if body.remove_receipt and body.receipt_file_id:
+            raise HTTPException(422, "Choose whether to remove or replace the receipt")
+        return standalone_company_return(work, body, return_id=return_id, previous=previous)
+    return run
+
+
+def standalone_company_return(work: Work, body: d.StandaloneCompanyReturn, *, return_id=None, previous=None):
+    """Save a standalone return and apply its change to the company credit."""
     from .reporting import KUWAIT
 
     if body.date > work.now.astimezone(KUWAIT).date():
@@ -610,29 +627,44 @@ def standalone_company_return(work: Work, body: d.StandaloneCompanyReturn):
     if not customer:
         raise HTTPException(404, "Customer/company not found")
     branch = {}
-    if body.branch_id:
+    if previous and previous.get("branch_id") == body.branch_id:
+        branch = {"name_en": previous.get("branch_name_en", ""), "name_ar": previous.get("branch_name_ar", "")}
+    elif body.branch_id:
         branch = work.read(CUSTOMER_BRANCH_COLLECTION, body.branch_id, required=False) or {}
         if branch.get("customer_id") != body.customer_id or branch.get("active") is False:
             raise HTTPException(422, "Select an active branch belonging to this company")
     branch_fields = {"branch_id": body.branch_id, "branch_name_en": branch.get("name_en", ""),
                      "branch_name_ar": branch.get("name_ar", "")}
+    return_id = return_id or work.id
+    old_file_id = previous.get("receipt_file_id") if previous else None
+    file_id = body.receipt_file_id or old_file_id
+    if isinstance(body, d.StandaloneCompanyReturnEdit) and body.remove_receipt:
+        file_id = None
     receipt = None
-    if body.receipt_file_id:
-        receipt = work.read("file_metadata", body.receipt_file_id, required=False) or {}
+    if file_id and file_id != old_file_id:
+        receipt = work.read("file_metadata", file_id, required=False) or {}
         if (receipt.get("status") != "ready" or receipt.get("purpose") != "goods_return_receipt"
                 or receipt.get("uploaded_by") != work.actor["id"]):
             raise HTTPException(422, "Use your completed upload of a goods return receipt")
         if receipt.get("return_group_id"):
             raise HTTPException(409, "This receipt is already attached to another return")
+    old_receipt = None
+    if old_file_id and old_file_id != file_id:
+        old_receipt = work.read("file_metadata", old_file_id, required=False)
+        if old_receipt and (old_receipt.get("purpose") != "goods_return_receipt"
+                            or old_receipt.get("return_group_id") != return_id):
+            raise HTTPException(409, "This receipt link needs review before it can be changed")
     products = {product["id"]: product for product in customer["products"]}
-    number = f'RET-{work.id[:12].upper()}'
+    saved_lines = previous.get("items", []) if previous else []
+    saved_products = {line["product_id"]: line for line in saved_lines}
+    number = previous["number"] if previous else f'RET-{return_id[:12].upper()}'
     reference = body.invoice_reference or None
     lines = []
     for item in body.items:
-        product = products.get(item.product_id)
+        product = saved_products.get(item.product_id) or products.get(item.product_id)
         if product is None:
             raise HTTPException(422, "Select a product from this company's catalogue")
-        unit_price = product.get("sale_price_fils")
+        unit_price = product.get("unit_price_fils", product.get("sale_price_fils"))
         if type(unit_price) is not int or unit_price < 0:
             raise HTTPException(409, "The product's return price needs review")
         credit = d.rounded_ratio(unit_price * item.qty_milli, 1000)
@@ -645,22 +677,37 @@ def standalone_company_return(work: Work, body: d.StandaloneCompanyReturn):
         raise HTTPException(422, "Return credit exceeds the supported amount")
     if body.expected_refund_fils is not None and body.expected_refund_fils != total:
         raise HTTPException(409, "Company product prices changed. Review the updated return credit.")
-    balance = account(work, body.customer_id, -total)
+    previous_credit = previous["refund_fils"] if previous else 0
+    balance = account(work, body.customer_id, previous_credit - total)
+    original = previous or {}
+    source = {"schema_version": 2, "actor_uid": original.get("actor_uid", work.actor["id"]),
+              "created_at": original.get("created_at", work.now)}
+    if previous:
+        source.update(revision=original.get("revision", 0) + 1, updated_at=work.now)
     for index, line in enumerate(lines):
-        work.source("returns", {**line, "customer_id": body.customer_id, "invoice_id": None,
-                    "invoice_reference": reference, "number": number, "return_group_id": work.id,
+        work.put("returns", f"{return_id}-{index:02d}", {**source, **line, "customer_id": body.customer_id, "invoice_id": None,
+                    "invoice_reference": reference, "number": number, "return_group_id": return_id,
                     "standalone_company_return": True, "date": body.date.isoformat(), "reason": body.reason,
                     "channel_id": channel, "group": "direct", **branch_fields, "warehouse_id": None,
-                    "at": work.now, "cost_fils": 0, "inventory_tracked": False, "settlement": "account_credit"},
-                    f"{work.id}-{index:02d}")
-    result = {"id": work.id, "number": number, "customer_id": body.customer_id, "invoice_reference": reference,
+                    "at": source["created_at"], "cost_fils": 0, "inventory_tracked": False, "settlement": "account_credit"})
+    for index in range(len(lines), len(saved_lines)):
+        work.tx.delete(work.ref("returns", f"{return_id}-{index:02d}"))
+    result = {"id": return_id, "number": number, "customer_id": body.customer_id, "invoice_reference": reference,
               "qty_milli": sum(item.qty_milli for item in body.items), "items": lines,
               "refund_fils": total, "balance_fils": balance, "settlement": "account_credit", **branch_fields}
     if receipt:
         result["receipt_filename"] = receipt["original_filename"]
-        work.put("file_metadata", body.receipt_file_id, {**receipt, "return_group_id": work.id})
-    work.source("company_returns", {**body.model_dump(mode="json"), **result,
-                                    "channel_id": channel, "standalone_company_return": True})
+        work.put("file_metadata", file_id, {**receipt, "return_group_id": return_id})
+    elif file_id and previous and previous.get("receipt_filename"):
+        result["receipt_filename"] = previous["receipt_filename"]
+    if old_receipt:
+        work.put("file_metadata", old_file_id, {**old_receipt, "return_group_id": None})
+    if previous:
+        result["revision"] = source["revision"]
+        work.source("company_return_revisions", {"return_id": return_id, "revision": result["revision"], "before": previous})
+    fields = body.model_dump(mode="json", exclude={"expected_revision", "remove_receipt"})
+    work.put("company_returns", return_id, {**source, **fields, **result, "receipt_file_id": file_id,
+                                            "channel_id": channel, "standalone_company_return": True})
     return result
 
 
@@ -722,16 +769,40 @@ def expense_vendor(work: Work, body: d.ExpenseVendor):
     return {"id": ident, "name": name}
 
 
-def expense(work: Work, body: d.Expense):
-    vendor = None
+def _expense_fields(work: Work, body: d.Expense, previous=None):
+    previous = previous or {}
+    vendor_name = ""
     if body.vendor_id:
-        vendor = default_vendor(body.vendor_id) or work.read("expense_vendors", body.vendor_id)
-    if body.receipt_file_id:
+        if body.vendor_id == previous.get("vendor_id") and previous.get("vendor_name"):
+            vendor_name = previous["vendor_name"]
+        else:
+            vendor = default_vendor(body.vendor_id) or work.read("expense_vendors", body.vendor_id)
+            vendor_name = vendor["name"]
+    if body.receipt_file_id and body.receipt_file_id != previous.get("receipt_file_id"):
         file = work.read("file_metadata", body.receipt_file_id)
         if file.get("uploaded_by") != work.actor["id"] or file.get("purpose") != "expense_receipt" or file.get("status") != "ready":
             raise HTTPException(422, "Receipt must be your completed private expense upload")
-    work.source("expenses", {**body.model_dump(mode="json"), "vendor_name": vendor["name"] if vendor else ""})
+    return {**body.model_dump(mode="json", exclude={"expected_revision"}), "vendor_name": vendor_name}
+
+
+def expense(work: Work, body: d.Expense):
+    work.source("expenses", _expense_fields(work, body))
     return {"id": work.id}
+
+
+def edit_expense(expense_id):
+    def run(work: Work, body: d.ExpenseEdit):
+        previous = work.read("expenses", expense_id)
+        revision = previous.get("revision", 0)
+        if revision != body.expected_revision:
+            raise HTTPException(409, "This expense has changed. Reload the records before editing again.")
+        fields = _expense_fields(work, body, previous)
+        if "amount" in previous:
+            fields["amount"] = body.amount_fils / 1000
+        work.put("expenses", expense_id, {**previous, **fields, "revision": revision + 1, "updated_at": work.now})
+        work.source("expense_revisions", {"expense_id": expense_id, "revision": revision + 1, "before": previous})
+        return {"id": expense_id, "revision": revision + 1}
+    return run
 
 
 def customer_payment(work: Work, body: d.CustomerPayment):

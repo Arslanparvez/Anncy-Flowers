@@ -5,11 +5,16 @@
 
 <section class="report-panel return-company-panel">
   <div class="return-company-selection">
-    <label>{{i.text('Company','الشركة')}}<select name="return-customer" [ngModel]="customerId" (ngModelChange)="changeCustomer($event)" [disabled]="locked()||initializing()" required><option value="">{{i.text('Select a company','اختر الشركة')}}</option>@for(c of customers();track c.id){<option [value]="c.id">{{i.name(c)}}</option>}</select></label>
+    <label>{{i.text('Company','الشركة')}}<select name="return-customer" [ngModel]="customerId" (ngModelChange)="changeCustomer($event)" [disabled]="locked()||initializing()||!!editing()" required><option value="">{{i.text('Select a company','اختر الشركة')}}</option>@for(c of customers();track c.id){<option [value]="c.id">{{i.name(c)}}</option>}</select></label>
     <label>{{i.text('Branch','الفرع')}}
-      <select name="return-branch" [(ngModel)]="branchId" [disabled]="locked()||branchesLoading()||!branches().length">
+      <select name="return-branch" [(ngModel)]="branchId" [disabled]="locked()||branchesLoading()||(!branches().length&&!editing()?.branch_id)">
         <option value="">{{branchesLoading()?i.text('Loading branches…','جار تحميل الفروع…'):!customerId?i.text('Select a company first','اختر الشركة أولاً'):branches().length?i.text('Select a branch (optional)','اختر فرعاً (اختياري)'):i.text('No branches to select','لا توجد فروع للاختيار')}}</option>
         @for(branch of branches();track branch.id){<option [value]="branch.id">{{i.name(branch)}}</option>}
+        @if(editing();as record){
+          @if(record.branch_id&&!hasBranch(record.branch_id)){
+            <option [value]="record.branch_id">{{branchName(record)||record.branch_id}}</option>
+          }
+        }
       </select>
     </label>
   </div>
@@ -17,7 +22,7 @@
 </section>
 
 <div class="returns-layout">
-  <section class="report-panel return-entry-panel"><div class="return-panel-heading"><span class="return-panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 4-5 5 5 5M3 9h11a6 6 0 0 1 0 12h-3"/></svg></span><div><h2>{{i.text('Record goods return','تسجيل مرتجع بضاعة')}}</h2></div></div>
+  <section class="report-panel return-entry-panel"><div class="return-panel-heading"><span class="return-panel-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8 4-5 5 5 5M3 9h11a6 6 0 0 1 0 12h-3"/></svg></span><div><h2 #returnHeading tabindex="-1">{{editing()?i.text('Edit goods return','تعديل مرتجع بضاعة'):i.text('Record goods return','تسجيل مرتجع بضاعة')}}</h2>@if(editing();as record){<p><bdi>{{record.number}}</bdi></p>}</div></div>
     <form class="return-form" #returnForm="ngForm" (ngSubmit)="(pending()||returnForm.valid)&&submit()">
       <fieldset [disabled]="locked()">
         <div class="return-basic-fields">
@@ -51,16 +56,25 @@
           <label>{{i.text('Goods return receipt (optional)','إيصال مرتجع البضاعة (اختياري)')}}
             <input name="return-receipt" type="file" accept="application/pdf,image/jpeg,image/png,image/webp" (change)="chooseReceipt($event)">
           </label>
+          @if(editing()?.receipt_filename&&!receipt()){
+            <div class="return-receipt-selection">
+              @if(!removeSavedReceipt()){<bdi>{{editing()?.receipt_filename}}</bdi>}
+              <button type="button" class="ghost" (click)="removeSavedReceipt.set(!removeSavedReceipt())">{{removeSavedReceipt()?i.text('Keep original receipt','الاحتفاظ بالإيصال الأصلي'):i.text('Remove receipt','إزالة الإيصال')}}</button>
+            </div>
+          }
           @if(receipt();as file){<div class="return-receipt-selection"><bdi>{{file.name}}</bdi><button type="button" class="ghost" (click)="clearReceipt()">{{i.text('Remove file','إزالة الملف')}}</button></div>}
           @if(receiptError()){<p class="return-quantity-error" role="alert">{{receiptError()}}</p>}
         </div>
       </fieldset>
-      <div class="return-credit-preview"><span>{{i.text('Credit to company account','رصيد مضاف لحساب الشركة')}}</span><strong><bdi>{{i.amount(creditAll())}}</bdi></strong><small>{{i.text('Calculated using the current company product prices.','يُحسب باستخدام أسعار المنتجات الحالية للشركة.')}}</small></div>
+      <div class="return-credit-preview"><span>{{i.text('Credit to company account','رصيد مضاف لحساب الشركة')}}</span><strong><bdi>{{i.amount(creditAll())}}</bdi></strong><small>{{editing()?i.text('Existing products keep their saved prices.','تحتفظ المنتجات الحالية بأسعارها المسجّلة.'):i.text('Calculated using the current company product prices.','يُحسب باستخدام أسعار المنتجات الحالية للشركة.')}}</small></div>
       <p class="return-help">{{i.text('This credit reduces the company’s outstanding balance. Any excess remains as company credit. Record an actual money refund separately in Company SOA.','يُخفض هذا الرصيد المبلغ المستحق على الشركة، ويبقى أي فائض رصيداً دائناً لها. سجّل أي ردّ نقدي فعلي بشكل منفصل في كشف حساب الشركة.')}}</p>
-      <button type="submit" class="primary full" [disabled]="saving()||productsLoading()||(!pending()&&(returnForm.invalid||!customerId||reason.trim().length<3||!returnLines().length||returnLines().some(line=>!lineQuantityValid(line))))">{{uploading()?i.text('Uploading receipt…','جار رفع الإيصال…'):saving()?i.text('Recording…','جار التسجيل…'):pending()?i.text('Retry original return','إعادة محاولة المرتجع الأصلي'):i.text('Record goods return','تسجيل مرتجع بضاعة')}}</button>
+      <div class="return-form-actions">
+        @if(editing()){<button type="button" class="ghost" [disabled]="locked()" (click)="cancelEdit()">{{i.text('Cancel edit','إلغاء التعديل')}}</button>}
+        <button type="submit" class="primary full" [disabled]="saving()||productsLoading()||(!pending()&&(returnForm.invalid||!customerId||reason.trim().length<3||!returnLines().length||returnLines().some(line=>!lineQuantityValid(line))))">{{uploading()?i.text('Uploading receipt…','جار رفع الإيصال…'):saving()?i.text('Saving…','جار الحفظ…'):pending()?i.text('Retry save','إعادة محاولة الحفظ'):editing()?i.text('Save changes','حفظ التغييرات'):i.text('Record goods return','تسجيل مرتجع بضاعة')}}</button>
+      </div>
       @if(pending()&&!saving()){<p class="return-retry-note" role="status">{{i.text('The result is unconfirmed. Keep these original details and retry to avoid a duplicate return.','النتيجة غير مؤكدة. احتفظ بهذه التفاصيل وأعد المحاولة لتجنب تكرار المرتجع.')}}</p>}
     </form>
-    @if(result();as saved){<div class="return-result" role="status"><b>{{i.text('Return credit recorded','تم تسجيل رصيد المرتجع')}} <bdi>{{saved.number}}</bdi></b><strong><bdi>{{i.amount(saved.refund_fils)}}</bdi></strong>@if(saved.invoice_reference){<span>{{i.text('Invoice / Bill No.','رقم الفاتورة')}}: <bdi>{{saved.invoice_reference}}</bdi></span>}<a routerLink="/statements" [queryParams]="{customer_id:saved.customer_id}">{{i.text('View updated company SOA','عرض كشف حساب الشركة المحدّث')}}</a></div>}
+    @if(result();as saved){<div class="return-result" role="status"><b>{{saved.edited?i.text('Return credit updated','تم تحديث رصيد المرتجع'):i.text('Return credit recorded','تم تسجيل رصيد المرتجع')}} <bdi>{{saved.number}}</bdi></b><strong><bdi>{{i.amount(saved.refund_fils)}}</bdi></strong>@if(saved.invoice_reference){<span>{{i.text('Invoice / Bill No.','رقم الفاتورة')}}: <bdi>{{saved.invoice_reference}}</bdi></span>}<a routerLink="/statements" [queryParams]="{customer_id:saved.customer_id}">{{i.text('View updated company SOA','عرض كشف حساب الشركة المحدّث')}}</a></div>}
   </section>
 
   <section class="report-panel return-history-panel"><div class="return-panel-heading"><div><h2>{{i.text('Return records','سجل المرتجعات')}}</h2><p>{{customer()?i.name(customer()):i.text('Select a company to view its returns.','اختر شركة لعرض مرتجعاتها.')}}</p></div><span class="badge">{{history().length}} {{i.text('shown','معروض')}}</span></div>
@@ -69,14 +83,16 @@
     @if(historyError()){<div class="report-error" role="alert">{{historyError()}}</div>}
     <div class="table-scroll"><table class="mobile-records return-journal"><thead><tr>
       <th>{{i.text('Invoice No.','رقم الفاتورة')}}</th><th>{{i.text('Branch','الفرع')}}</th>
-      <th>{{i.text('Total credit','إجمالي الرصيد')}}</th><th>{{i.text('Status','الحالة')}}</th><th><span class="sr-only">{{i.text('Details','التفاصيل')}}</span></th>
+      <th>{{i.text('Total credit','إجمالي الرصيد')}}</th><th>{{i.text('Status','الحالة')}}</th><th><span class="sr-only">{{i.text('Actions','الإجراءات')}}</span></th>
     </tr></thead><tbody>
     @for(row of history();track row.id){<tr>
       <td class="record-title" [attr.data-label]="i.text('Invoice No.','رقم الفاتورة')"><strong><bdi>{{row.invoice_reference || '—'}}</bdi></strong><small class="block muted"><bdi>{{row.date}}</bdi></small></td>
       <td [attr.data-label]="i.text('Branch','الفرع')"><bdi>{{branchName(row)||'—'}}</bdi></td>
       <td class="return-credit-cell" [attr.data-label]="i.text('Total credit','إجمالي الرصيد')"><bdi>{{i.amount(row.refund_fils)}}</bdi></td>
       <td [attr.data-label]="i.text('Status','الحالة')"><span class="badge">{{i.text('Recorded','مسجّل')}}</span></td>
-      <td class="record-actions"><button type="button" class="ghost return-details-button" [attr.aria-label]="i.text('View return details ','عرض تفاصيل المرتجع ')+row.number" (click)="openDetails(returnDetails,row)">{{i.text('Details','التفاصيل')}}</button></td>
+      <td class="record-actions"><div class="return-row-actions"><button type="button" class="ghost return-details-button" [attr.aria-label]="i.text('View return details ','عرض تفاصيل المرتجع ')+row.number" (click)="openDetails(returnDetails,row)">{{i.text('Details','التفاصيل')}}</button>
+        @if(row.editable){<button type="button" class="ghost return-details-button" [disabled]="locked()||!!editing()" [attr.aria-label]="i.text('Edit goods return ','تعديل مرتجع البضاعة ')+row.number" (click)="startEdit(row,returnHeading)">{{i.text('Edit','تعديل')}}</button>}
+      </div></td>
     </tr>}
     @empty{<tr><td colspan="5" class="empty-report">{{historyLoading()?i.text('Loading return records…','جار تحميل المرتجعات…'):!customerId?i.text('Choose a company to see its returns.','اختر شركة لعرض مرتجعاتها.'):historyLoaded()?i.text('No returns recorded in this period.','لا توجد مرتجعات مسجلة في هذه الفترة.'):i.text('Select Show returns to load records.','اضغط عرض المرتجعات لتحميل السجلات.')}}</td></tr>}
     </tbody></table></div>@if(historyCursor()){<div class="return-history-footer"><button type="button" class="ghost" [disabled]="historyLoading()" (click)="loadHistory(true)">{{i.text('Load more returns','تحميل المزيد من المرتجعات')}}</button></div>}

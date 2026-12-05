@@ -9,13 +9,30 @@ import { apiError } from '../core/api-error';
 interface Vendor { id: string; name: string; }
 interface ExpenseFilters { start: string; end: string; vendor_id: string; category: string; }
 interface ExpenseSummary { total_fils: number; count: number; category_count: number; }
+interface ExpenseBody {
+  date: string;
+  category: string;
+  vendor_id: string | null;
+  bill_id: string;
+  description: string;
+  amount_fils: number;
+  payment_method: string;
+  receipt_file_id: string | null;
+  expected_revision?: number;
+}
+interface ExpenseRecord extends ExpenseBody {
+  id: string;
+  vendor_name?: string;
+  revision?: number;
+}
 
 @Component({selector:'app-expenses',imports:[FormsModule],styleUrl:'./expenses.css',templateUrl:'./expenses.html'})
 export class Expenses {
   readonly api=inject(Api);
   readonly i=inject(I18n);
   readonly categories=[['salaries','Salaries','الرواتب'],['rent','Rent','الإيجار'],['transportation','Transportation','النقل'],['internet','Internet','الإنترنت'],['maintenance','Maintenance','الصيانة'],['packaging','Packaging','التغليف'],['flower_purchases','Flower purchases','مشتريات الزهور'],['other','Other','أخرى']];
-  readonly rows=signal<any[]>([]);
+  readonly rows=signal<ExpenseRecord[]>([]);
+  readonly editing=signal<ExpenseRecord|null>(null);
   readonly cursor=signal<string|null>(null);
   readonly summary=signal<ExpenseSummary|null>(null);
   readonly loading=signal(false);
@@ -44,12 +61,14 @@ export class Expenses {
   newVendorName='';
   form=this.blankForm();
   private applied:ExpenseFilters|null=null;
-  private pending:{body:any;key:string}|null=null;
+  private pending:{body:ExpenseBody;key:string}|null=null;
+  private loadRequest=0;
 
   constructor(){void this.loadVendors();void this.load();}
   blankForm(){return {date:businessDate(),category:'other',vendor_id:'',bill_id:'',description:'',amount:'' as string|number,payment_method:'cash',receipt_file_id:''};}
   category(value:string){const c=this.categories.find(c=>c[0]===value);return c?this.i.text(c[1],c[2]):value;}
   payment(value:string){return value==='cash'?this.i.text('Cash','نقداً'):value==='cheque'?this.i.text('Cheque','شيك'):this.i.text('Bank transfer','تحويل بنكي');}
+  hasVendor(id:string){return this.vendors().some(vendor=>vendor.id===id);}
   private selectedFilters():ExpenseFilters {return {start:this.start,end:this.end,vendor_id:this.filterVendor,category:this.filterCategory};}
   rangeChanged(){const selected=this.selectedFilters();return !!this.applied&&Object.keys(selected).some(key=>selected[key as keyof ExpenseFilters]!==this.applied![key as keyof ExpenseFilters]);}
 
@@ -85,11 +104,12 @@ export class Expenses {
     finally{this.savingVendor.set(false);}
   }
 
-  async load(more=false){
-    if(this.loading())return;
+  async load(more=false,refresh=false){
+    if(this.loading()&&!refresh)return;
     const range=more?this.applied:this.selectedFilters();
     if(!range||(more&&!this.cursor()))return;
     if(!/^\d{4}-\d{2}-\d{2}$/.test(range.start)||!/^\d{4}-\d{2}-\d{2}$/.test(range.end)||range.end<range.start||Date.parse(range.end)-Date.parse(range.start)>366*86400000){this.listError.set(this.i.text('Choose a valid date range of at most 366 days.','اختر فترة زمنية صحيحة لا تتجاوز ٣٦٦ يوماً.'));return;}
+    const request=++this.loadRequest;
     this.loading.set(true);this.listError.set('');
     if(!more){this.rows.set([]);this.cursor.set(null);this.summary.set(null);this.hasLoaded.set(false);}
     try{
@@ -97,41 +117,70 @@ export class Expenses {
       if(range.vendor_id)params.set('vendor_id',range.vendor_id);
       if(range.category)params.set('category',range.category);
       if(more&&this.cursor())params.set('after',this.cursor()!);
-      const result=await firstValueFrom(this.api.get<{items:any[];next_cursor:string|null;summary:ExpenseSummary}>(`records/expenses?${params}`).pipe(timeout(20000)));
+      const result=await firstValueFrom(this.api.get<{items:ExpenseRecord[];next_cursor:string|null;summary:ExpenseSummary}>(`records/expenses?${params}`).pipe(timeout(20000)));
+      if(request!==this.loadRequest)return;
       this.rows.set(more?[...this.rows(),...result.items]:result.items);
       this.cursor.set(result.next_cursor);this.summary.set(result.summary);this.applied={...range};this.hasLoaded.set(true);
-    }catch(error){this.listError.set(apiError(error,this.i.text('Could not load expenses. Try again.','تعذر تحميل المصروفات. أعد المحاولة.')));}
-    finally{this.loading.set(false);}
+    }catch(error){if(request===this.loadRequest)this.listError.set(apiError(error,this.i.text('Could not load expenses. Try again.','تعذر تحميل المصروفات. أعد المحاولة.')));}
+    finally{if(request===this.loadRequest)this.loading.set(false);}
+  }
+
+  startEdit(row:ExpenseRecord, heading:HTMLElement){
+    if(this.locked()||this.editing())return;
+    this.error.set('');
+    this.message.set('');
+    this.addingVendor.set(false);
+    this.newVendorName='';
+    this.editing.set(row);
+    this.form={date:row.date,category:row.category,vendor_id:row.vendor_id||'',bill_id:row.bill_id||'',
+      description:row.description||'',amount:row.amount_fils/1000,payment_method:row.payment_method||'cash',
+      receipt_file_id:row.receipt_file_id||''};
+    heading.focus();
+  }
+
+  cancelEdit(){
+    if(this.locked())return;
+    this.editing.set(null);
+    this.error.set('');
+    this.form=this.blankForm();
+    this.addingVendor.set(false);
+    this.newVendorName='';
   }
 
   async uploadReceipt(event:Event){
     if(this.locked())return;
     const input=event.target as HTMLInputElement;const file=input.files?.[0];if(!file)return;
-    this.uploading.set(true);this.error.set('');this.form.receipt_file_id='';
+    input.value='';
+    this.uploading.set(true);this.error.set('');
     try{this.form.receipt_file_id=await firstValueFrom(this.api.upload(file,'expense_receipt').pipe(timeout(30000)));}
-    catch(error){input.value='';this.error.set(apiError(error,this.i.text('Could not upload the receipt.','تعذر رفع الإيصال.')));}
+    catch(error){this.error.set(apiError(error,this.i.text('Could not upload the receipt.','تعذر رفع الإيصال.')));}
     finally{this.uploading.set(false);}
   }
 
   async submit(){
     if(this.busy()||this.uploading()||this.savingVendor()||this.addingVendor())return;
     this.busy.set(true);this.error.set('');this.message.set('');
+    const editing=this.editing();
     try{
       if(!this.pending){
         const amount=scaled(this.form.amount);
         if(!amount)throw new Error(this.i.text('Enter an amount greater than zero.','أدخل مبلغاً أكبر من الصفر.'));
-        this.pending={key:crypto.randomUUID(),body:{date:this.form.date,category:this.form.category,vendor_id:this.form.vendor_id||null,bill_id:this.form.bill_id.trim(),description:this.form.description.trim(),amount_fils:amount,payment_method:this.form.payment_method,receipt_file_id:this.form.receipt_file_id||null}};
+        this.pending={key:crypto.randomUUID(),body:{date:this.form.date,category:this.form.category,vendor_id:this.form.vendor_id||null,bill_id:this.form.bill_id.trim(),description:this.form.description.trim(),amount_fils:amount,payment_method:this.form.payment_method,receipt_file_id:this.form.receipt_file_id||null,
+          ...(editing ? {expected_revision:editing.revision ?? 0} : {})}};
       }
-      await firstValueFrom(this.api.post('expenses',this.pending.body,this.pending.key).pipe(timeout(20000)));
+      const path=editing ? `expenses/${encodeURIComponent(editing.id)}/edit` : 'expenses';
+      await firstValueFrom(this.api.post(path,this.pending.body,this.pending.key).pipe(timeout(20000)));
       const saved=this.pending.body;this.pending=null;this.uncertain.set(false);
+      this.editing.set(null);
       this.form={...this.blankForm(),vendor_id:saved.vendor_id||''};
-      const file=document.querySelector<HTMLInputElement>('[name="expense-receipt"]');if(file)file.value='';
       if(saved.date<this.start||saved.date>this.end){this.start=saved.date.slice(0,7)+'-01';this.end=saved.date;this.month='';}
-      this.message.set(this.i.text('Expense saved.','تم حفظ المصروف.'));await this.load();
+      this.message.set(editing?this.i.text('Expense updated.','تم تحديث المصروف.'):this.i.text('Expense saved.','تم حفظ المصروف.'));
+      await this.load(false,true);
     }catch(error:any){
       const definitive=error.status>0&&error.status<500&&error.status!==408&&error.status!==429;
       if(definitive||!this.pending){this.pending=null;this.uncertain.set(false);}else this.uncertain.set(true);
       this.error.set(apiError(error,this.i.text('The expense could not be confirmed. Retry the original expense.','تعذر تأكيد المصروف. أعد محاولة المصروف الأصلي.')));
+      if(editing&&error.status===409)await this.load(false,true);
     }finally{this.busy.set(false);}
   }
 }

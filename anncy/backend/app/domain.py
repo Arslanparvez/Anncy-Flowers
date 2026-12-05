@@ -155,6 +155,11 @@ class StandaloneCompanyReturn(CompanyReturn):
     items: list[CompanyReturnLine] = Field(min_length=1, max_length=40)
 
 
+class StandaloneCompanyReturnEdit(StandaloneCompanyReturn):
+    expected_revision: Annotated[StrictInt, Field(ge=0)]
+    remove_receipt: bool = False
+
+
 class UnlinkedReturn(Input):
     channel_id: Id
     branch_id: Id
@@ -211,6 +216,10 @@ class Expense(Input):
     receipt_file_id: Id | None = None
     vendor_id: Id | None = None
     bill_id: str = Field(default="", max_length=120)
+
+
+class ExpenseEdit(Expense):
+    expected_revision: Annotated[StrictInt, Field(ge=0)]
 
 
 class CustomerPayment(Input):

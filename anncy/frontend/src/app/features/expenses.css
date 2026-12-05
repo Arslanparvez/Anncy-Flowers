@@ -29,3 +29,7 @@
 @media(max-width:640px){.expense-metrics{grid-template-columns:1fr 1fr;gap:.75rem;margin-block:1.4rem}.expense-metric-total{grid-column:1/-1}.expense-panel-heading,.expense-records-heading{padding:1.2rem}.expense-form fieldset{grid-template-columns:1fr}.expense-form-pair{gap:.75rem}.expense-form .primary.full{width:100%;justify-self:stretch}.expense-range{flex-wrap:wrap;padding:0 1.2rem 1.2rem;gap:.75rem}.expense-range label{flex:1 1 calc(50% - .75rem)}.expense-range .ghost{width:100%}.expense-records-heading{align-items:start}.expense-records .empty-report{padding:0!important}.expense-records table:has(.expense-empty){min-width:0}}
 .expense-range{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem}
 @media(max-width:640px){.expense-range{grid-template-columns:repeat(2,minmax(0,1fr))}.expense-range label:first-child,.expense-range .ghost{grid-column:1/-1}.expense-records table.mobile-records{min-width:0}.expense-vendor,.expense-bill{max-width:none}}
+
+.expense-form-actions { display: flex; gap: 8px; }
+.expense-form-actions .primary { flex: 1; min-width: 0; }
+.expense-edit-button { min-height: 36px; padding: 6px 11px; }

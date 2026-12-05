@@ -16,12 +16,15 @@ interface ReturnRecord {
   number: string;
   date: string;
   refund_fils: number;
+  editable?: boolean;
+  revision?: number;
+  branch_id?: string | null;
   branch_name_en?: string;
   branch_name_ar?: string;
   receipt_filename?: string;
   invoice_reference?: string;
   reason?: string;
-  items: { id: string; name_en: string; name_ar?: string; qty_milli: number; condition: string;
+  items: { id: string; product_id: string; name_en: string; name_ar?: string; qty_milli: number; condition: ReturnLine['condition'];
     unit_price_fils: number | null; refund_fils: number }[];
 }
 interface ReturnBody {
@@ -33,6 +36,8 @@ interface ReturnBody {
   reason: string;
   expected_refund_fils: number;
   items: { product_id: string; qty_milli: number; condition: ReturnLine['condition'] }[];
+  expected_revision?: number;
+  remove_receipt?: boolean;
 }
 
 @Component({selector:'app-goods-returns',imports:[FormsModule,RouterLink],templateUrl:'./goods-returns.html',styleUrl:'./goods-returns.css'})
@@ -46,6 +51,8 @@ export class GoodsReturns {
   readonly pending=signal<{body:ReturnBody;key:string}|null>(null);readonly locked=computed(()=>this.saving()||!!this.pending());
   readonly receipt=signal<File|null>(null);readonly uploading=signal(false);readonly receiptError=signal('');
   readonly details=signal<ReturnRecord|null>(null);readonly openingReceipt=signal(false);readonly downloadError=signal('');
+  readonly editing=signal<ReturnRecord|null>(null);
+  readonly removeSavedReceipt=signal(false);
   readonly today=businessDate();readonly qtyText=formatQuantity;
   customerId=''; branchId=''; returnDate=this.today; invoiceReference=''; reason='';
   historyStart=businessDate().slice(0,7)+'-01';historyEnd=businessDate();
@@ -55,10 +62,21 @@ export class GoodsReturns {
 
   constructor(){void this.initialize();}
   customer(){return this.customers().find(c=>c.id===this.customerId);}
-  products(){return this.customer()?.products ?? [];}
+  products(){
+    const catalogue = this.customer()?.products ?? [];
+    const savedItems = this.editing()?.items;
+    if (!savedItems) return catalogue;
+    const products = new Map(catalogue.map(product => [product.id, product]));
+    for (const item of savedItems) {
+      if (item.unit_price_fils == null) continue;
+      products.set(item.product_id, {id:item.product_id, name_en:item.name_en, name_ar:item.name_ar, sale_price_fils:item.unit_price_fils});
+    }
+    return [...products.values()];
+  }
   branchName(record:ReturnRecord){
     return this.i.name({name_en:record.branch_name_en,name_ar:record.branch_name_ar});
   }
+  hasBranch(id:string){return this.branches().some(branch=>branch.id===id);}
   conditionLabel(condition:string){return condition==='damaged'?this.i.text('Damaged','تالف'):this.i.text('Good','جيد');}
   private validRange(start:string,end:string){return /^\d{4}-\d{2}-\d{2}$/.test(start)&&/^\d{4}-\d{2}-\d{2}$/.test(end)&&end>=start&&Date.parse(end)-Date.parse(start)<=366*86400000;}
   historyFiltersChanged(){const range=this.appliedHistoryRange;return !!range&&(range.customer!==this.customerId||range.start!==this.historyStart||range.end!==this.historyEnd);}
@@ -77,7 +95,7 @@ export class GoodsReturns {
     finally{this.initializing.set(false);}
   }
   async changeCustomer(id:string){
-    if(this.locked())return;this.customerId=id;this.returnLines.set([{productId:'',quantity:1,condition:'good'}]);this.reason='';this.invoiceReference='';this.returnDate=this.today;this.result.set(null);this.message.set('');this.error.set('');
+    if(this.locked()||this.editing())return;this.customerId=id;this.returnLines.set([{productId:'',quantity:1,condition:'good'}]);this.reason='';this.invoiceReference='';this.returnDate=this.today;this.result.set(null);this.message.set('');this.error.set('');
     this.branchId='';this.clearReceipt();
     this.historyRequest++;this.history.set([]);this.historyCursor.set(null);this.historyLoading.set(false);this.historyLoaded.set(false);this.appliedHistoryRange=null;
     await Promise.all([this.loadBranches(),this.loadHistory()]);
@@ -96,7 +114,7 @@ export class GoodsReturns {
       ).pipe(timeout(20000)));
       if (request !== this.branchRequest) return;
       this.branches.set(branches);
-      if (!branches.some(branch => branch.id === this.branchId)) this.branchId = '';
+      if (!this.editing() && !branches.some(branch => branch.id === this.branchId)) this.branchId = '';
     } catch (error) {
       if (request === this.branchRequest) this.branchError.set(apiError(error, this.i.text('Could not load company branches.','تعذر تحميل فروع الشركة.')));
     } finally {
@@ -122,6 +140,36 @@ export class GoodsReturns {
     this.receipt.set(null);
     this.receiptError.set('');
     this.uploadedReceiptId = null;
+  }
+
+  startEdit(record: ReturnRecord, heading: HTMLElement) {
+    if (this.locked() || this.editing() || !record.editable) return;
+    this.error.set('');
+    this.message.set('');
+    this.result.set(null);
+    this.clearReceipt();
+    this.removeSavedReceipt.set(false);
+    this.branchId = record.branch_id || '';
+    this.returnDate = record.date;
+    this.invoiceReference = record.invoice_reference || '';
+    this.reason = record.reason || '';
+    this.returnLines.set(record.items.map(item => ({productId:item.product_id, quantity:item.qty_milli / 1000, condition:item.condition})));
+    this.editing.set(record);
+    this.changeDetector.detectChanges();
+    heading.focus();
+  }
+
+  cancelEdit() {
+    if (this.locked()) return;
+    this.editing.set(null);
+    this.removeSavedReceipt.set(false);
+    this.clearReceipt();
+    this.branchId = '';
+    this.returnDate = this.today;
+    this.invoiceReference = '';
+    this.reason = '';
+    this.returnLines.set([{productId:'',quantity:1,condition:'good'}]);
+    this.error.set('');
   }
 
   openDetails(dialog: HTMLDialogElement, record: ReturnRecord) {
@@ -161,6 +209,7 @@ export class GoodsReturns {
   }
   async submit(){
     if(this.saving())return;this.error.set('');this.message.set('');this.receiptError.set('');
+    const editing = this.editing();
     try{
       if(!this.pending()){
         if(!this.returnLines().length||this.returnLines().some(line=>!this.lineQuantityValid(line)))throw new Error(this.i.text('Select a product and enter a whole quantity for each row.','اختر منتجاً وأدخل كمية صحيحة لكل صف.'));
@@ -185,10 +234,20 @@ export class GoodsReturns {
         }
         this.pending.set({key:crypto.randomUUID(),body:{customer_id:this.customerId,branch_id:this.branchId||null,
           receipt_file_id:this.uploadedReceiptId,invoice_reference:this.invoiceReference.trim()||null,items,
-          date:this.returnDate,reason:this.reason.trim(),expected_refund_fils:credit}});
+          date:this.returnDate,reason:this.reason.trim(),expected_refund_fils:credit,
+          ...(editing ? {expected_revision:editing.revision ?? 0,remove_receipt:!this.uploadedReceiptId && this.removeSavedReceipt()} : {})}});
       }
-      this.saving.set(true);const original=this.pending()!;const response=await firstValueFrom(this.api.post<any>('company-returns/standalone',original.body,original.key).pipe(timeout(20000)));
-      this.pending.set(null);this.result.set({...response,customer_id:original.body.customer_id});this.message.set(this.i.text('Goods return recorded.','تم تسجيل مرتجع البضاعة.'));this.reason='';this.invoiceReference='';
+      this.saving.set(true);
+      const original=this.pending()!;
+      const path=editing ? `company-returns/${encodeURIComponent(editing.id)}/edit` : 'company-returns/standalone';
+      const response=await firstValueFrom(this.api.post(path,original.body,original.key).pipe(timeout(20000)));
+      this.pending.set(null);
+      this.editing.set(null);
+      this.removeSavedReceipt.set(false);
+      this.result.set({...response,customer_id:original.body.customer_id,edited:!!editing});
+      this.message.set(editing ? this.i.text('Goods return updated.','تم تحديث مرتجع البضاعة.') : this.i.text('Goods return recorded.','تم تسجيل مرتجع البضاعة.'));
+      this.reason='';this.invoiceReference='';
+      if (editing) { this.branchId=''; this.returnDate=this.today; }
       this.clearReceipt();
       this.returnLines.set([{productId:'',quantity:1,condition:'good'}]);
       if(original.body.date<this.historyStart||original.body.date>this.historyEnd){this.historyStart=original.body.date.slice(0,7)+'-01';this.historyEnd=original.body.date;}
@@ -198,6 +257,7 @@ export class GoodsReturns {
       if(definitive||!this.pending())this.pending.set(null);
       const message=apiError(error,this.i.text('The return could not be confirmed. Retry the original return.','تعذر تأكيد المرتجع. أعد محاولة المرتجع الأصلي.'));
       if(error.status===409&&!this.pending()){
+        if (editing) await this.loadHistory();
         this.productsLoading.set(true);
         try { await this.loadCatalogue(); }
         catch (refreshError) {

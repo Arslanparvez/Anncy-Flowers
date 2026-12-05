@@ -74,6 +74,34 @@ def test_invalid_vendor_and_bill_id_fail_without_writing_and_old_payloads_still_
     assert post_expense(client, "legacy-expense-request").status_code == 201
 
 
+def test_edit_expense_keeps_identity_and_receipt_and_updates_filtered_totals(client):
+    client, db = client
+    file_id = "expense-receipt-original"
+    db.collection("file_metadata").document(file_id).set({"purpose": "expense_receipt", "status": "ready",
+        "uploaded_by": "expense-test-user"})
+    saved = post_expense(client, "original-expense-for-edit", vendor_id="uni-party", receipt_file_id=file_id)
+    expense_id = saved.json()["id"]
+    original = db.data[f"expenses/{expense_id}"]
+    app.dependency_overrides[core.current_user] = lambda: {"id": "expense-test-coworker", "access_mode": "mvp"}
+    path = f"/expenses/{expense_id}/edit"
+    changes = {"date": "2026-11-16", "description": "Transport for an event", "amount_fils": 21000,
+               "category": "transportation", "payment_method": "cheque", "vendor_id": "joy",
+               "bill_id": "BILL-42", "receipt_file_id": file_id, "expected_revision": 0}
+    headers = {"Idempotency-Key": "edit-expense-test"}
+    edited = client.post(path, json=changes, headers=headers)
+    assert edited.status_code == 200, edited.text
+    assert edited.json() == {"id": expense_id, "revision": 1}
+    assert client.post(path, json=changes, headers=headers).json() == edited.json()
+    assert client.post(path, json=changes, headers={"Idempotency-Key": "stale-expense-edit"}).status_code == 409
+    params = {"start": "2026-11-01", "end": "2026-11-30"}
+    matching = client.get("/records/expenses", params={**params, "vendor_id": "joy", "category": "transportation"}).json()
+    assert matching["summary"] == {"total_fils": 21000, "count": 1, "category_count": 1}
+    row = matching["items"][0]
+    assert row["bill_id"] == "BILL-42" and row["receipt_file_id"] == file_id
+    assert row["actor_uid"] == original["actor_uid"] and db.data[f"expenses/{expense_id}"]["created_at"] == original["created_at"]
+    assert client.get("/records/expenses", params={**params, "vendor_id": "uni-party"}).json()["items"] == []
+
+
 def test_vendor_category_date_filters_and_totals_include_all_pages_and_legacy_rows(client):
     client, db = client
     for index in range(105):

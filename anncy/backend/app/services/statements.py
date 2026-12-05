@@ -258,11 +258,12 @@ def company_return_journal(customer_id, start, end, actor, limit=100, after=None
             continue
         return_id = row.get("return_group_id") or row["id"]
         group = records.setdefault(return_id, {"id": return_id, "number": row["number"], "date": row["date"],
-            "created_at": row["created_at"], "branch_name_en": row.get("branch_name_en", ""),
+            "created_at": row["created_at"], "revision": row.get("revision", 0),
+            "branch_id": row.get("branch_id"), "branch_name_en": row.get("branch_name_en", ""),
             "branch_name_ar": row.get("branch_name_ar", ""), "reason": row.get("reason", ""),
             "invoice_reference": row.get("invoice_reference"), "refund_fils": 0, "items": []})
         group["refund_fils"] += _amount(row, "refund_fils")
-        group["items"].append({key: row.get(key) for key in ("id", "name_en", "name_ar", "qty_milli",
+        group["items"].append({key: row.get(key) for key in ("id", "product_id", "name_en", "name_ar", "qty_milli",
                                                            "condition", "unit_price_fils", "refund_fils")})
     cursor = records.get(after) if after else None
     if after and not cursor:
@@ -272,9 +273,11 @@ def company_return_journal(customer_id, start, end, actor, limit=100, after=None
     for row in page["items"]:
         row["items"].sort(key=lambda line: line["id"])
         header = db.collection("company_returns").document(row["id"]).get().to_dict() or {}
-        if (header.get("customer_id") == customer_id and header.get("receipt_file_id")
+        if (header.get("customer_id") == customer_id
                 and can_use(actor, header.get("channel_id") or pos_catalogue.CHANNEL_ID, header.get("branch_id"))):
-            row["receipt_filename"] = header.get("receipt_filename")
+            row["editable"] = header.get("standalone_company_return") is True and header.get("revision", 0) == row["revision"]
+            if header.get("receipt_file_id"):
+                row["receipt_filename"] = header.get("receipt_filename")
     return page
 
 
