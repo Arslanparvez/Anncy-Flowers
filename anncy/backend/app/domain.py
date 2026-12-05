@@ -148,6 +148,11 @@ class CompanyReturn(Input):
     expected_refund_fils: Fils | None = None
 
 
+class StandaloneCompanyReturn(CompanyReturn):
+    invoice_reference: str | None = Field(default=None, max_length=100)
+    items: list[CompanyReturnLine] = Field(min_length=1, max_length=40)
+
+
 class UnlinkedReturn(Input):
     channel_id: Id
     branch_id: Id

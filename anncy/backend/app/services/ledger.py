@@ -589,6 +589,54 @@ def company_return(work: Work, body: d.CompanyReturn):
     return result
 
 
+def standalone_company_return(work: Work, body: d.StandaloneCompanyReturn):
+    """Credit returned quantities at the customer's saved catalogue prices."""
+    from .reporting import KUWAIT
+
+    if body.date > work.now.astimezone(KUWAIT).date():
+        raise HTTPException(422, "Record goods returns on their actual date, not a future date")
+    channel = pos_catalogue.CHANNEL_ID
+    if not can_use(work.actor, channel):
+        raise HTTPException(403, "No access to company returns")
+    customer = pos_catalogue.customer(body.customer_id, db=work.db, transaction=work.tx)
+    if not customer:
+        raise HTTPException(404, "Customer/company not found")
+    products = {product["id"]: product for product in customer["products"]}
+    number = f'RET-{work.id[:12].upper()}'
+    reference = body.invoice_reference or None
+    lines = []
+    for item in body.items:
+        product = products.get(item.product_id)
+        if product is None:
+            raise HTTPException(422, "Select a product from this company's catalogue")
+        unit_price = product.get("sale_price_fils")
+        if type(unit_price) is not int or unit_price < 0:
+            raise HTTPException(409, "The product's return price needs review")
+        credit = d.rounded_ratio(unit_price * item.qty_milli, 1000)
+        lines.append({**item.model_dump(mode="json"), "name_en": product["name_en"],
+                      "name_ar": product.get("name_ar", ""), "barcode": product.get("barcode", ""),
+                      "unit_price_fils": unit_price, "refund_fils": credit})
+
+    total = sum(line["refund_fils"] for line in lines)
+    if total > 1_000_000_000:
+        raise HTTPException(422, "Return credit exceeds the supported amount")
+    if body.expected_refund_fils is not None and body.expected_refund_fils != total:
+        raise HTTPException(409, "Company product prices changed. Review the updated return credit.")
+    balance = account(work, body.customer_id, -total)
+    for index, line in enumerate(lines):
+        work.source("returns", {**line, "customer_id": body.customer_id, "invoice_id": None,
+                    "invoice_reference": reference, "number": number, "return_group_id": work.id,
+                    "standalone_company_return": True, "date": body.date.isoformat(), "reason": body.reason,
+                    "channel_id": channel, "group": "direct", "branch_id": None, "warehouse_id": None,
+                    "at": work.now, "cost_fils": 0, "inventory_tracked": False, "settlement": "account_credit"},
+                    f"{work.id}-{index:02d}")
+    result = {"id": work.id, "number": number, "customer_id": body.customer_id, "invoice_reference": reference,
+              "qty_milli": sum(item.qty_milli for item in body.items), "items": lines,
+              "refund_fils": total, "balance_fils": balance, "settlement": "account_credit"}
+    work.source("company_returns", {**body.model_dump(mode="json"), **result, "standalone_company_return": True})
+    return result
+
+
 def unlinked_return(work: Work, body: d.UnlinkedReturn):
     channel, _, warehouse = scoped(work, body.channel_id, body.branch_id)
     product = work.read("products", body.product_id, active=True)

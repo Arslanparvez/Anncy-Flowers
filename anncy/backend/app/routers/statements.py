@@ -51,6 +51,11 @@ def record_company_return(body: d.CompanyReturn, idempotency_key: Key, user=Depe
     return ledger.execute("company.return", body, user, idempotency_key, ledger.company_return)
 
 
+@router.post("/company-returns/standalone", status_code=201)
+def record_standalone_company_return(body: d.StandaloneCompanyReturn, idempotency_key: Key, user=Depends(current_user)):
+    return ledger.execute("company.return.standalone", body, user, idempotency_key, ledger.standalone_company_return)
+
+
 @router.get("/exports/statement.xlsx")
 def export_statement(customer_id: d.Id, start: date, end: date, user=Depends(current_user)):
     del user

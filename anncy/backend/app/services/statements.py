@@ -119,14 +119,16 @@ def _account_events(customer_id: str, end: date):
             payment_reversal=True, payment_correction_id=source["id"])
     for source in returns:
         invoice = invoice_map.get(source.get("invoice_id"))
-        if not invoice:
+        standalone = (source.get("standalone_company_return") is True and source.get("customer_id") == customer_id
+                      and source.get("settlement") == "account_credit")
+        if not invoice and not standalone:
             continue
         if source.get("schema_version") != 2:
             raise HTTPException(409, "Legacy account returns require migration before statements can be generated")
         amount = _amount(source, "refund_fils")
-        reference = (source.get("invoice_reference") or "").strip() or invoice.get("number", "")
+        reference = (source.get("invoice_reference") or "").strip() or (invoice or source).get("number", "")
         add(source, "return", credit=amount, invoice=invoice, return_number=reference)
-        if invoice.get("payment_method") != "on_account" and source.get("settlement") != "account_credit":
+        if invoice and invoice.get("payment_method") != "on_account" and source.get("settlement") != "account_credit":
             add(source, "return_refund", debit=amount, invoice=invoice,
                 return_number=reference, payment_number=f'REFUND / {reference}', order=1)
     for source in cancellations:
