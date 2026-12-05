@@ -127,6 +127,10 @@ def execute(action: str, body: d.Input, actor: dict, idempotency_key: str, callb
         for field in ("customer_id", "date"):
             if payload[field] is None:
                 payload.pop(field)
+    if isinstance(body, d.StandaloneCompanyReturn):
+        for field in ("branch_id", "receipt_file_id"):
+            if payload[field] is None:
+                payload.pop(field)
     digest = key(json.dumps(payload, sort_keys=True, separators=(",", ":")))
     db = get_db()
 
@@ -600,11 +604,26 @@ def standalone_company_return(work: Work, body: d.StandaloneCompanyReturn):
     if body.date > work.now.astimezone(KUWAIT).date():
         raise HTTPException(422, "Record goods returns on their actual date, not a future date")
     channel = pos_catalogue.CHANNEL_ID
-    if not can_use(work.actor, channel):
+    if not can_use(work.actor, channel, body.branch_id):
         raise HTTPException(403, "No access to company returns")
     customer = pos_catalogue.customer(body.customer_id, db=work.db, transaction=work.tx)
     if not customer:
         raise HTTPException(404, "Customer/company not found")
+    branch = {}
+    if body.branch_id:
+        branch = work.read(CUSTOMER_BRANCH_COLLECTION, body.branch_id, required=False) or {}
+        if branch.get("customer_id") != body.customer_id or branch.get("active") is False:
+            raise HTTPException(422, "Select an active branch belonging to this company")
+    branch_fields = {"branch_id": body.branch_id, "branch_name_en": branch.get("name_en", ""),
+                     "branch_name_ar": branch.get("name_ar", "")}
+    receipt = None
+    if body.receipt_file_id:
+        receipt = work.read("file_metadata", body.receipt_file_id, required=False) or {}
+        if (receipt.get("status") != "ready" or receipt.get("purpose") != "goods_return_receipt"
+                or receipt.get("uploaded_by") != work.actor["id"]):
+            raise HTTPException(422, "Use your completed upload of a goods return receipt")
+        if receipt.get("return_group_id"):
+            raise HTTPException(409, "This receipt is already attached to another return")
     products = {product["id"]: product for product in customer["products"]}
     number = f'RET-{work.id[:12].upper()}'
     reference = body.invoice_reference or None
@@ -631,13 +650,17 @@ def standalone_company_return(work: Work, body: d.StandaloneCompanyReturn):
         work.source("returns", {**line, "customer_id": body.customer_id, "invoice_id": None,
                     "invoice_reference": reference, "number": number, "return_group_id": work.id,
                     "standalone_company_return": True, "date": body.date.isoformat(), "reason": body.reason,
-                    "channel_id": channel, "group": "direct", "branch_id": None, "warehouse_id": None,
+                    "channel_id": channel, "group": "direct", **branch_fields, "warehouse_id": None,
                     "at": work.now, "cost_fils": 0, "inventory_tracked": False, "settlement": "account_credit"},
                     f"{work.id}-{index:02d}")
     result = {"id": work.id, "number": number, "customer_id": body.customer_id, "invoice_reference": reference,
               "qty_milli": sum(item.qty_milli for item in body.items), "items": lines,
-              "refund_fils": total, "balance_fils": balance, "settlement": "account_credit"}
-    work.source("company_returns", {**body.model_dump(mode="json"), **result, "standalone_company_return": True})
+              "refund_fils": total, "balance_fils": balance, "settlement": "account_credit", **branch_fields}
+    if receipt:
+        result["receipt_filename"] = receipt["original_filename"]
+        work.put("file_metadata", body.receipt_file_id, {**receipt, "return_group_id": work.id})
+    work.source("company_returns", {**body.model_dump(mode="json"), **result,
+                                    "channel_id": channel, "standalone_company_return": True})
     return result
 
 

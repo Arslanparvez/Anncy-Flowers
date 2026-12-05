@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectorRef, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { firstValueFrom, timeout } from 'rxjs';
@@ -9,9 +9,25 @@ import { businessDate, formatQuantity, isWholeSaleQuantity } from '../core/money
 
 interface ReturnProduct { id: string; name_en: string; name_ar?: string; sale_price_fils: number }
 interface ReturnCompany { id: string; name_en: string; name_ar?: string; products: ReturnProduct[] }
+interface ReturnBranch { id: string; name_en: string; name_ar?: string }
 interface ReturnLine { productId: string; quantity: number | null; condition: 'good' | 'damaged' }
+interface ReturnRecord {
+  id: string;
+  number: string;
+  date: string;
+  refund_fils: number;
+  branch_name_en?: string;
+  branch_name_ar?: string;
+  receipt_filename?: string;
+  invoice_reference?: string;
+  reason?: string;
+  items: { id: string; name_en: string; name_ar?: string; qty_milli: number; condition: string;
+    unit_price_fils: number | null; refund_fils: number }[];
+}
 interface ReturnBody {
   customer_id: string;
+  branch_id: string | null;
+  receipt_file_id: string | null;
   invoice_reference: string | null;
   date: string;
   reason: string;
@@ -22,21 +38,28 @@ interface ReturnBody {
 @Component({selector:'app-goods-returns',imports:[FormsModule,RouterLink],templateUrl:'./goods-returns.html',styleUrl:'./goods-returns.css'})
 export class GoodsReturns {
   readonly api=inject(Api);readonly i=inject(I18n);private readonly route=inject(ActivatedRoute);
+  private readonly changeDetector=inject(ChangeDetectorRef);
   readonly customers=signal<ReturnCompany[]>([]);readonly initializing=signal(true);readonly productsLoading=signal(false);
-  readonly history=signal<any[]>([]);readonly historyCursor=signal<string|null>(null);readonly historyLoading=signal(false);readonly historyLoaded=signal(false);
+  readonly branches=signal<ReturnBranch[]>([]);readonly branchesLoading=signal(false);readonly branchError=signal('');
+  readonly history=signal<ReturnRecord[]>([]);readonly historyCursor=signal<string|null>(null);readonly historyLoading=signal(false);readonly historyLoaded=signal(false);
   readonly error=signal('');readonly historyError=signal('');readonly message=signal('');readonly result=signal<any>(null);readonly saving=signal(false);
   readonly pending=signal<{body:ReturnBody;key:string}|null>(null);readonly locked=computed(()=>this.saving()||!!this.pending());
+  readonly receipt=signal<File|null>(null);readonly uploading=signal(false);readonly receiptError=signal('');
+  readonly details=signal<ReturnRecord|null>(null);readonly openingReceipt=signal(false);readonly downloadError=signal('');
   readonly today=businessDate();readonly qtyText=formatQuantity;
-  customerId=''; returnDate=this.today; invoiceReference=''; reason='';
+  customerId=''; branchId=''; returnDate=this.today; invoiceReference=''; reason='';
   historyStart=businessDate().slice(0,7)+'-01';historyEnd=businessDate();
   private appliedHistoryRange:{customer:string;start:string;end:string}|null=null;
-  private historyRequest=0;
+  private historyRequest=0;private branchRequest=0;private uploadedReceiptId:string|null=null;
   readonly returnLines=signal<ReturnLine[]>([]);
 
   constructor(){void this.initialize();}
   customer(){return this.customers().find(c=>c.id===this.customerId);}
   products(){return this.customer()?.products ?? [];}
-  invoiceDay(invoice:any){const date=new Date(invoice.created_at);return Number.isNaN(date.getTime())?'':new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Kuwait',year:'numeric',month:'2-digit',day:'2-digit'}).format(date);}
+  branchName(record:ReturnRecord){
+    return this.i.name({name_en:record.branch_name_en,name_ar:record.branch_name_ar});
+  }
+  conditionLabel(condition:string){return condition==='damaged'?this.i.text('Damaged','تالف'):this.i.text('Good','جيد');}
   private validRange(start:string,end:string){return /^\d{4}-\d{2}-\d{2}$/.test(start)&&/^\d{4}-\d{2}-\d{2}$/.test(end)&&end>=start&&Date.parse(end)-Date.parse(start)<=366*86400000;}
   historyFiltersChanged(){const range=this.appliedHistoryRange;return !!range&&(range.customer!==this.customerId||range.start!==this.historyStart||range.end!==this.historyEnd);}
   private async loadCatalogue() {
@@ -55,19 +78,89 @@ export class GoodsReturns {
   }
   async changeCustomer(id:string){
     if(this.locked())return;this.customerId=id;this.returnLines.set([{productId:'',quantity:1,condition:'good'}]);this.reason='';this.invoiceReference='';this.returnDate=this.today;this.result.set(null);this.message.set('');this.error.set('');
+    this.branchId='';this.clearReceipt();
     this.historyRequest++;this.history.set([]);this.historyCursor.set(null);this.historyLoading.set(false);this.historyLoaded.set(false);this.appliedHistoryRange=null;
-    if(id)await this.loadHistory();
+    await Promise.all([this.loadBranches(),this.loadHistory()]);
+  }
+
+  async loadBranches() {
+    const customerId = this.customerId;
+    const request = ++this.branchRequest;
+    this.branches.set([]);
+    this.branchError.set('');
+    this.branchesLoading.set(!!customerId);
+    if (!customerId) return;
+    try {
+      const branches = await firstValueFrom(this.api.get<ReturnBranch[]>(
+        `pos/companies/${encodeURIComponent(customerId)}/branches`,
+      ).pipe(timeout(20000)));
+      if (request !== this.branchRequest) return;
+      this.branches.set(branches);
+      if (!branches.some(branch => branch.id === this.branchId)) this.branchId = '';
+    } catch (error) {
+      if (request === this.branchRequest) this.branchError.set(apiError(error, this.i.text('Could not load company branches.','تعذر تحميل فروع الشركة.')));
+    } finally {
+      if (request === this.branchRequest) this.branchesLoading.set(false);
+    }
+  }
+
+  chooseReceipt(event: Event) {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (this.locked() || !file) return;
+    const allowed = ['application/pdf','image/jpeg','image/png','image/webp'];
+    if (!allowed.includes(file.type) || !file.size || file.size > 10 * 1024 * 1024) {
+      this.receiptError.set(this.i.text('Choose a PDF, JPG, PNG or WebP file up to 10 MB.','اختر ملف PDF أو JPG أو PNG أو WebP بحجم حتى 10 ميغابايت.'));
+      return;
+    }
+    this.clearReceipt();
+    this.receipt.set(file);
+  }
+
+  clearReceipt() {
+    this.receipt.set(null);
+    this.receiptError.set('');
+    this.uploadedReceiptId = null;
+  }
+
+  openDetails(dialog: HTMLDialogElement, record: ReturnRecord) {
+    this.downloadError.set('');
+    this.details.set(record);
+    this.changeDetector.detectChanges();
+    dialog.showModal();
+  }
+
+  async viewReceipt(record: ReturnRecord) {
+    if (this.openingReceipt() || !record.receipt_filename) return;
+    this.openingReceipt.set(true);
+    this.downloadError.set('');
+    try {
+      const result = await firstValueFrom(this.api.get<{download_url:string}>(
+        `company-returns/${encodeURIComponent(record.id)}/receipt/download-url`,
+      ).pipe(timeout(20000)));
+      if (this.details()?.id !== record.id) return;
+      const link = document.createElement('a');
+      link.href = result.download_url;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      link.click();
+    } catch (error) {
+      if (this.details()?.id === record.id) this.downloadError.set(apiError(error, this.i.text('Could not open the return receipt.','تعذر فتح إيصال المرتجع.')));
+    } finally {
+      this.openingReceipt.set(false);
+    }
   }
   async loadHistory(more=false){
     if(!this.customerId)return;const range=more?this.appliedHistoryRange:{customer:this.customerId,start:this.historyStart,end:this.historyEnd};if(!range||more&&!this.historyCursor())return;
     if(!this.validRange(range.start,range.end)){this.historyError.set(this.i.text('Choose a return date range of at most 366 days.','اختر فترة للمرتجعات لا تتجاوز ٣٦٦ يوماً.'));return;}
     const request=++this.historyRequest;this.historyLoading.set(true);this.historyError.set('');if(!more){this.history.set([]);this.historyCursor.set(null);this.historyLoaded.set(false);}
-    try{const params=new URLSearchParams({customer_id:range.customer,start:range.start,end:range.end,limit:'100'});if(more&&this.historyCursor())params.set('after',this.historyCursor()!);const response=await firstValueFrom(this.api.get<any>(`company-returns?${params}`).pipe(timeout(20000)));if(request!==this.historyRequest)return;this.history.set(more?[...this.history(),...response.items]:response.items);this.historyCursor.set(response.next_cursor);this.historyLoaded.set(true);this.appliedHistoryRange={...range};}
+    try{const params=new URLSearchParams({customer_id:range.customer,start:range.start,end:range.end,limit:'100'});if(more&&this.historyCursor())params.set('after',this.historyCursor()!);const response=await firstValueFrom(this.api.get<{items:ReturnRecord[];next_cursor:string|null}>(`company-returns/journal?${params}`).pipe(timeout(20000)));if(request!==this.historyRequest)return;this.history.set(more?[...this.history(),...response.items]:response.items);this.historyCursor.set(response.next_cursor);this.historyLoaded.set(true);this.appliedHistoryRange={...range};}
     catch(error){if(request===this.historyRequest)this.historyError.set(apiError(error,this.i.text('Could not load return records.','تعذر تحميل سجل المرتجعات.')));}
     finally{if(request===this.historyRequest)this.historyLoading.set(false);}
   }
   async submit(){
-    if(this.saving())return;this.error.set('');this.message.set('');
+    if(this.saving())return;this.error.set('');this.message.set('');this.receiptError.set('');
     try{
       if(!this.pending()){
         if(!this.returnLines().length||this.returnLines().some(line=>!this.lineQuantityValid(line)))throw new Error(this.i.text('Select a product and enter a whole quantity for each row.','اختر منتجاً وأدخل كمية صحيحة لكل صف.'));
@@ -76,10 +169,27 @@ export class GoodsReturns {
         const items=this.returnLines().map(line=>({product_id:line.productId,qty_milli:line.quantity!*1000,condition:line.condition}));
         const credit = this.creditAll();
         if (credit > 1_000_000_000) throw new Error(this.i.text('Return credit exceeds the supported amount.','يتجاوز رصيد المرتجع المبلغ المدعوم.'));
-        this.pending.set({key:crypto.randomUUID(),body:{customer_id:this.customerId,invoice_reference:this.invoiceReference.trim()||null,items,date:this.returnDate,reason:this.reason.trim(),expected_refund_fils:credit}});
+        const file = this.receipt();
+        if (file && !this.uploadedReceiptId) {
+          this.saving.set(true);
+          this.uploading.set(true);
+          try {
+            this.uploadedReceiptId = await firstValueFrom(this.api.upload(file,'goods_return_receipt').pipe(timeout(60000)));
+          } catch (error) {
+            const detail = (error as {error?: {detail?: unknown}})?.error?.detail;
+            this.receiptError.set(typeof detail === 'string' ? detail : this.i.text('Could not upload the return receipt. Retry or remove the file.','تعذر رفع إيصال المرتجع. أعد المحاولة أو أزل الملف.'));
+            return;
+          } finally {
+            this.uploading.set(false);
+          }
+        }
+        this.pending.set({key:crypto.randomUUID(),body:{customer_id:this.customerId,branch_id:this.branchId||null,
+          receipt_file_id:this.uploadedReceiptId,invoice_reference:this.invoiceReference.trim()||null,items,
+          date:this.returnDate,reason:this.reason.trim(),expected_refund_fils:credit}});
       }
       this.saving.set(true);const original=this.pending()!;const response=await firstValueFrom(this.api.post<any>('company-returns/standalone',original.body,original.key).pipe(timeout(20000)));
       this.pending.set(null);this.result.set({...response,customer_id:original.body.customer_id});this.message.set(this.i.text('Goods return recorded.','تم تسجيل مرتجع البضاعة.'));this.reason='';this.invoiceReference='';
+      this.clearReceipt();
       this.returnLines.set([{productId:'',quantity:1,condition:'good'}]);
       if(original.body.date<this.historyStart||original.body.date>this.historyEnd){this.historyStart=original.body.date.slice(0,7)+'-01';this.historyEnd=original.body.date;}
       this.saving.set(false);await this.loadHistory();

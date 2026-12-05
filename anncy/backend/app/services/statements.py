@@ -9,7 +9,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from fastapi import HTTPException
 
-from ..core import get_db
+from ..core import get_db, can_use
 from .. import pos_catalogue
 from .ledger import invoice_payment_view
 from .reporting import KUWAIT, bounds
@@ -88,7 +88,7 @@ def _account_events(customer_id: str, end: date):
             return
         row = {
             "id": f'{kind}:{source["id"]}', "kind": kind, "date": event_date.isoformat(),
-            "location": invoice.get("branch_name_en", ""),
+            "location": invoice.get("branch_name_en") or source.get("branch_name_en", ""),
             "po_number": invoice.get("po_number") or "",
             "invoice_number": invoice.get("number", ""), "invoice_id": invoice.get("id"),
             "return_number": return_number, "payment_number": payment_number,
@@ -232,18 +232,62 @@ def _cursor(db, collection, ident, customer_id):
     return {"id": snapshot.id, **snapshot.to_dict()}
 
 
-def company_returns(customer_id: str, start: date, end: date, limit=100, after=None):
+def _company_return_rows(db, customer_id, start, end):
     bounds(start, end)
-    db = get_db()
     _customer_data(db, customer_id)
     sources = _read(db.collection("returns").where("customer_id", "==", customer_id))
     def business_date(row):
         return row.get("date") or _timestamp(row.get("created_at")).astimezone(KUWAIT).date().isoformat()
-    records = [{**row, "date": business_date(row),
-                "number": row.get("number") or f'RET-{row["id"][:12].upper()}'}
-               for row in sources if start.isoformat() <= business_date(row) <= end.isoformat()]
+    return [{**row, "date": business_date(row),
+             "number": row.get("number") or f'RET-{row["id"][:12].upper()}'}
+            for row in sources if start.isoformat() <= business_date(row) <= end.isoformat()]
+
+
+def company_returns(customer_id: str, start: date, end: date, limit=100, after=None):
+    db = get_db()
+    records = _company_return_rows(db, customer_id, start, end)
     cursor = _cursor(db, "returns", after, customer_id) if after else None
-    return _page(records, cursor, limit, lambda row: (business_date(row), _timestamp(row.get("created_at")), row["id"]))
+    return _page(records, cursor, limit, lambda row: (row["date"], _timestamp(row.get("created_at")), row["id"]))
+
+
+def company_return_journal(customer_id, start, end, actor, limit=100, after=None):
+    db = get_db()
+    records = {}
+    for row in _company_return_rows(db, customer_id, start, end):
+        if not can_use(actor, row.get("channel_id") or pos_catalogue.CHANNEL_ID, row.get("branch_id")):
+            continue
+        return_id = row.get("return_group_id") or row["id"]
+        group = records.setdefault(return_id, {"id": return_id, "number": row["number"], "date": row["date"],
+            "created_at": row["created_at"], "branch_name_en": row.get("branch_name_en", ""),
+            "branch_name_ar": row.get("branch_name_ar", ""), "reason": row.get("reason", ""),
+            "invoice_reference": row.get("invoice_reference"), "refund_fils": 0, "items": []})
+        group["refund_fils"] += _amount(row, "refund_fils")
+        group["items"].append({key: row.get(key) for key in ("id", "name_en", "name_ar", "qty_milli",
+                                                           "condition", "unit_price_fils", "refund_fils")})
+    cursor = records.get(after) if after else None
+    if after and not cursor:
+        raise HTTPException(422, "Invalid cursor for the selected return dates")
+    page = _page(list(records.values()), cursor, limit,
+                 lambda row: (row["date"], _timestamp(row["created_at"]), row["id"]))
+    for row in page["items"]:
+        row["items"].sort(key=lambda line: line["id"])
+        header = db.collection("company_returns").document(row["id"]).get().to_dict() or {}
+        if (header.get("customer_id") == customer_id and header.get("receipt_file_id")
+                and can_use(actor, header.get("channel_id") or pos_catalogue.CHANNEL_ID, header.get("branch_id"))):
+            row["receipt_filename"] = header.get("receipt_filename")
+    return page
+
+
+def company_return_receipt(return_id, actor):
+    from ..integrations.storage import create_download
+
+    record = get_db().collection("company_returns").document(return_id).get().to_dict() or {}
+    file_id = record.get("receipt_file_id")
+    if not file_id:
+        raise HTTPException(404, "Return receipt not found")
+    if not can_use(actor, record.get("channel_id") or pos_catalogue.CHANNEL_ID, record.get("branch_id")):
+        raise HTTPException(403, "No access to this return receipt")
+    return create_download(file_id, actor, return_receipt_group_id=return_id)
 
 
 def company_returnable_products(customer_id, on_date, actor=None):

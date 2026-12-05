@@ -1,10 +1,13 @@
 from datetime import datetime, timedelta
+from io import BytesIO
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app import core
 from app.demo_store import MemoryDB, atomic
+from app.integrations import storage
 from app.main import app
 from app.services import ledger, statements
 from app.services.reporting import KUWAIT
@@ -18,7 +21,7 @@ ACTOR = {"id": "standalone-return", "role": "user", "active": True, "access_mode
 @pytest.fixture
 def setup(monkeypatch):
     db = MemoryDB()
-    for module in (core, ledger, statements):
+    for module in (core, ledger, statements, storage):
         monkeypatch.setattr(module, "get_db", lambda: db)
     monkeypatch.setattr(ledger, "atomic", atomic)
     app.dependency_overrides[core.current_user] = lambda: ACTOR
@@ -90,3 +93,60 @@ def test_invalid_returns_cannot_update_accounts(setup, changes, status):
     db, client = setup
     assert post(client, body(**changes)).status_code == status
     assert not db.data
+
+
+def test_branch_and_uploaded_receipt_are_saved_with_the_grouped_return(setup, monkeypatch):
+    db, client = setup
+    branch = db.collection("pos_customer_branches").document("mutlaa-n6")
+    branch.set({"customer_id": CUSTOMER, "active": True, "name_en": "N6", "name_ar": "N6"})
+    wrong = db.collection("pos_customer_branches").document("trolley-fintas")
+    wrong.set({"customer_id": "anncy-trolley", "active": True, "name_en": "Fintas"})
+    assert post(client, body(branch_id="trolley-fintas")).status_code == 422
+    content = b"%PDF-1.4 test return receipt"
+    r2 = Mock()
+    r2.generate_presigned_url.side_effect = ["https://storage.invalid/upload", "https://storage.invalid/receipt"]
+    r2.head_object.return_value = {"ContentLength": len(content), "ContentType": "application/pdf"}
+    r2.get_object.return_value = {"Body": BytesIO(content)}
+    monkeypatch.setattr(storage, "get_r2_client", lambda: r2)
+    upload = client.post("/uploads/presign", json={"file_name": "return.pdf", "content_type": "application/pdf",
+                         "size_bytes": len(content), "purpose": "goods_return_receipt"})
+    assert upload.status_code == 201, upload.text
+    file_id = upload.json()["file_id"]
+    assert post(client, body(receipt_file_id=file_id)).status_code == 422
+    assert client.post(f"/uploads/{file_id}/complete").status_code == 200
+    first = post(client, body(branch_id="mutlaa-n6", receipt_file_id=file_id))
+    assert first.status_code == 201, first.text
+    saved = first.json()
+    assert saved["branch_id"] == "mutlaa-n6"
+    assert saved["receipt_filename"] == "return.pdf"
+    assert db.data[f"file_metadata/{file_id}"]["return_group_id"] == saved["id"]
+    assert post(client, body(branch_id="mutlaa-n6", receipt_file_id=file_id), "another-return-key").status_code == 409
+    branch.update({"name_en": "Renamed branch"})
+
+    query = {"customer_id": CUSTOMER, "start": str(TODAY), "end": str(TODAY)}
+    history = client.get("/company-returns/journal", params=query).json()["items"]
+    assert len(history) == 1
+    record = history[0]
+    assert record["branch_name_en"] == "N6" and record["receipt_filename"] == "return.pdf"
+    assert record["refund_fils"] == 11700
+    assert {item["qty_milli"] for item in record["items"]} == {2000, 3000}
+    assert {entry["location"] for entry in statements.statement(CUSTOMER, TODAY, TODAY)["rows"]} == {"N6"}
+
+    receipt_path = f'/company-returns/{saved["id"]}/receipt/download-url'
+    app.dependency_overrides[core.current_user] = lambda: {"id": "other", "channel_ids": ["anncy"], "branch_ids": []}
+    assert client.get(receipt_path).status_code == 403
+    assert client.get("/company-returns/journal", params=query).json()["items"] == []
+    app.dependency_overrides[core.current_user] = lambda: {"id": "coworker", "channel_ids": ["anncy"], "branch_ids": ["mutlaa-n6"]}
+    assert client.get(receipt_path).json()["download_url"] == "https://storage.invalid/receipt"
+
+
+def test_journal_paginates_returns_without_splitting_their_products(setup):
+    _, client = setup
+    assert post(client, body(), "earlier-return-key").status_code == 201
+    assert post(client, body(), "newest-return-key").status_code == 201
+    query = {"customer_id": CUSTOMER, "start": str(TODAY), "end": str(TODAY), "limit": 1}
+    first = client.get("/company-returns/journal", params=query).json()
+    second = client.get("/company-returns/journal", params={**query, "after":first["next_cursor"]}).json()
+    assert len(first["items"][0]["items"]) == len(second["items"][0]["items"]) == 2
+    assert first["items"][0]["id"] != second["items"][0]["id"]
+    assert second["next_cursor"] is None

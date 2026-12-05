@@ -150,6 +150,8 @@ class CompanyReturn(Input):
 
 class StandaloneCompanyReturn(CompanyReturn):
     invoice_reference: str | None = Field(default=None, max_length=100)
+    branch_id: Id | None = None
+    receipt_file_id: Id | None = None
     items: list[CompanyReturnLine] = Field(min_length=1, max_length=40)
 
 

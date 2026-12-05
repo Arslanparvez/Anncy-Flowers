@@ -7,7 +7,8 @@ from fastapi.responses import StreamingResponse
 from .. import domain as d
 from ..core import current_user
 from ..services import ledger
-from ..services.statements import statement, statement_workbook, company_accounts, company_invoices, company_returns, company_returnable_products
+from ..services.statements import (statement, statement_workbook, company_accounts, company_invoices, company_returns,
+                                   company_returnable_products, company_return_journal, company_return_receipt)
 
 router = APIRouter(tags=["customer statements and payments"])
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=120)]
@@ -33,6 +34,17 @@ def returns_for_company(customer_id: d.Id, start: date, end: date,
                         user=Depends(current_user)):
     del user
     return company_returns(customer_id, start, end, limit, after)
+
+
+@router.get("/company-returns/journal")
+def return_journal(customer_id: d.Id, start: date, end: date,
+                   limit: int = Query(100, ge=1, le=200), after: d.Id | None = None, user=Depends(current_user)):
+    return company_return_journal(customer_id, start, end, user, limit, after)
+
+
+@router.get("/company-returns/{return_id}/receipt/download-url")
+def return_receipt(return_id: d.Id, user=Depends(current_user)):
+    return company_return_receipt(return_id, user)
 
 
 @router.get("/reports/statement")
