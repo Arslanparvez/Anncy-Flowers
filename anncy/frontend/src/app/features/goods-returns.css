@@ -8,9 +8,7 @@
 .return-receipt-selection bdi { overflow-wrap: anywhere; }
 .return-journal .record-title strong { color: var(--forest); overflow-wrap: anywhere; }
 .return-journal .return-details-button { min-height: 36px; padding: 6px 11px; }
-.return-row-actions, .return-form-actions { display: flex; gap: 8px; }
-.return-row-actions { flex-wrap: wrap; justify-content: end; }
-.return-form-actions .primary { flex: 1; min-width: 0; }
+.return-row-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
 .return-details-dialog {
   width: min(710px, calc(100% - 28px)); max-height: calc(100% - 28px);
   border: 1px solid var(--line); border-radius: 14px; padding: clamp(14px, 3vw, 24px);

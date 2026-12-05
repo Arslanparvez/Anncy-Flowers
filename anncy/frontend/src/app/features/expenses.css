@@ -30,6 +30,4 @@
 .expense-range{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:.8rem}
 @media(max-width:640px){.expense-range{grid-template-columns:repeat(2,minmax(0,1fr))}.expense-range label:first-child,.expense-range .ghost{grid-column:1/-1}.expense-records table.mobile-records{min-width:0}.expense-vendor,.expense-bill{max-width:none}}
 
-.expense-form-actions { display: flex; gap: 8px; }
-.expense-form-actions .primary { flex: 1; min-width: 0; }
 .expense-edit-button { min-height: 36px; padding: 6px 11px; }

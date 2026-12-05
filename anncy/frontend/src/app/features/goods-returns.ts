@@ -58,6 +58,7 @@ export class GoodsReturns {
   historyStart=businessDate().slice(0,7)+'-01';historyEnd=businessDate();
   private appliedHistoryRange:{customer:string;start:string;end:string}|null=null;
   private historyRequest=0;private branchRequest=0;private uploadedReceiptId:string|null=null;
+  private editNeedsRefresh=false;
   readonly returnLines=signal<ReturnLine[]>([]);
 
   constructor(){void this.initialize();}
@@ -142,8 +143,13 @@ export class GoodsReturns {
     this.uploadedReceiptId = null;
   }
 
-  startEdit(record: ReturnRecord, heading: HTMLElement) {
-    if (this.locked() || this.editing() || !record.editable) return;
+  toggleEdit(record: ReturnRecord, heading: HTMLElement) {
+    if (this.locked()) return;
+    if (this.editing()?.id === record.id) {
+      this.cancelEdit();
+      return;
+    }
+    if (this.editing() || !record.editable) return;
     this.error.set('');
     this.message.set('');
     this.result.set(null);
@@ -159,8 +165,7 @@ export class GoodsReturns {
     heading.focus();
   }
 
-  cancelEdit() {
-    if (this.locked()) return;
+  private cancelEdit() {
     this.editing.set(null);
     this.removeSavedReceipt.set(false);
     this.clearReceipt();
@@ -170,6 +175,10 @@ export class GoodsReturns {
     this.reason = '';
     this.returnLines.set([{productId:'',quantity:1,condition:'good'}]);
     this.error.set('');
+    if (this.editNeedsRefresh) {
+      this.editNeedsRefresh=false;
+      void this.loadHistory();
+    }
   }
 
   openDetails(dialog: HTMLDialogElement, record: ReturnRecord) {
@@ -200,7 +209,7 @@ export class GoodsReturns {
     }
   }
   async loadHistory(more=false){
-    if(!this.customerId)return;const range=more?this.appliedHistoryRange:{customer:this.customerId,start:this.historyStart,end:this.historyEnd};if(!range||more&&!this.historyCursor())return;
+    if(!this.customerId||this.editing())return;const range=more?this.appliedHistoryRange:{customer:this.customerId,start:this.historyStart,end:this.historyEnd};if(!range||more&&!this.historyCursor())return;
     if(!this.validRange(range.start,range.end)){this.historyError.set(this.i.text('Choose a return date range of at most 366 days.','اختر فترة للمرتجعات لا تتجاوز ٣٦٦ يوماً.'));return;}
     const request=++this.historyRequest;this.historyLoading.set(true);this.historyError.set('');if(!more){this.history.set([]);this.historyCursor.set(null);this.historyLoaded.set(false);}
     try{const params=new URLSearchParams({customer_id:range.customer,start:range.start,end:range.end,limit:'100'});if(more&&this.historyCursor())params.set('after',this.historyCursor()!);const response=await firstValueFrom(this.api.get<{items:ReturnRecord[];next_cursor:string|null}>(`company-returns/journal?${params}`).pipe(timeout(20000)));if(request!==this.historyRequest)return;this.history.set(more?[...this.history(),...response.items]:response.items);this.historyCursor.set(response.next_cursor);this.historyLoaded.set(true);this.appliedHistoryRange={...range};}
@@ -243,6 +252,7 @@ export class GoodsReturns {
       const response=await firstValueFrom(this.api.post(path,original.body,original.key).pipe(timeout(20000)));
       this.pending.set(null);
       this.editing.set(null);
+      this.editNeedsRefresh=false;
       this.removeSavedReceipt.set(false);
       this.result.set({...response,customer_id:original.body.customer_id,edited:!!editing});
       this.message.set(editing ? this.i.text('Goods return updated.','تم تحديث مرتجع البضاعة.') : this.i.text('Goods return recorded.','تم تسجيل مرتجع البضاعة.'));
@@ -257,7 +267,7 @@ export class GoodsReturns {
       if(definitive||!this.pending())this.pending.set(null);
       const message=apiError(error,this.i.text('The return could not be confirmed. Retry the original return.','تعذر تأكيد المرتجع. أعد محاولة المرتجع الأصلي.'));
       if(error.status===409&&!this.pending()){
-        if (editing) await this.loadHistory();
+        if (editing) this.editNeedsRefresh=true;
         this.productsLoading.set(true);
         try { await this.loadCatalogue(); }
         catch (refreshError) {
