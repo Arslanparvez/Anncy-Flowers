@@ -131,7 +131,7 @@ Customers with branches require a branch selection in POS; customers without
 branches continue without one. A failed request offers **Retry branches** and
 does not use a hardcoded fallback.
 
-Seed the supplied 19 Trolley branches and 5 Jamaya Al Multaa City branches from
+Seed the supplied 20 Trolley branches and 5 Jamaya Al Multaa City branches from
 `backend` with `python scripts/seed_customer_branches.py --apply`.
 Omit `--apply` to preview. This inserts missing records in the configured Firebase
 project atomically, preserving saved names and active flags on repeated runs.

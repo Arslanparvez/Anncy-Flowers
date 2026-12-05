@@ -109,6 +109,7 @@ CUSTOMER_BRANCHES = {
         {"id": "trolley-west-abdulla-mubarak", "name_en": "West Abdulla Mubarak", "name_ar": "غرب عبد الله المبارك"},
         {"id": "trolley-abdulla-mubarak", "name_en": "Abdulla Mubarak", "name_ar": "عبد الله المبارك"},
         {"id": "trolley-mubarak-al-kabeer", "name_en": "Mubarak Al Kabeer", "name_ar": "مبارك الكبير"},
+        {"id": "trolley-mishref", "name_en": "Mishref", "name_ar": "مشرف"},
     ],
     "anncy-mutlaa": [
         {"id": "mutlaa-n6", "name_en": "N6", "name_ar": "N6"},

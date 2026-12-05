@@ -37,9 +37,9 @@ def client(db):
 
 def test_seed_inserts_all_supplied_names_once_and_preserves_saved_edits(db):
     preview = seed_customer_branches(db)
-    assert preview["missing"] == 24
+    assert preview["missing"] == 25
     assert not db.data
-    assert seed_customer_branches(db, apply=True)["created"] == 24
+    assert seed_customer_branches(db, apply=True)["created"] == 25
     for customer_id, expected in pos_catalogue.CUSTOMER_BRANCHES.items():
         assert customer_branches(customer_id, db) == [{**branch, "customer_id": customer_id} for branch in expected]
     trolley = db.collection(COLLECTION).document("trolley-fintas")
@@ -62,7 +62,7 @@ def test_api_filters_by_customer_and_reads_saved_changes_on_each_request(client,
     trolley = client.get("/pos/companies/anncy-trolley/branches")
     mutlaa = client.get("/pos/companies/anncy-mutlaa/branches")
     assert trolley.status_code == mutlaa.status_code == 200
-    assert len(trolley.json()) == 19
+    assert len(trolley.json()) == 20
     assert [row["name_en"] for row in mutlaa.json()] == ["N6", "N9", "N10", "N11", "N8"]
     assert {row["customer_id"] for row in trolley.json()} == {"anncy-trolley"}
     assert {row["customer_id"] for row in mutlaa.json()} == {"anncy-mutlaa"}
@@ -73,12 +73,30 @@ def test_api_filters_by_customer_and_reads_saved_changes_on_each_request(client,
     db.collection(COLLECTION).document("trolley-new").set({
         "customer_id": "anncy-trolley", "name_en": "New DB branch", "name_ar": "فرع جديد", "active": True})
     refreshed = client.get("/pos/companies/anncy-trolley/branches").json()
-    assert len(refreshed) == 18
+    assert len(refreshed) == 19
     assert next(row for row in refreshed if row["id"] == "trolley-fintas")["name_en"] == "Fintas updated"
     assert not {"trolley-adan", "trolley-hattin"} & {row["id"] for row in refreshed}
     assert refreshed[-1]["name_en"] == "New DB branch"
     assert client.get("/pos/companies/anncy-mutlaa/branches").json() == mutlaa.json()
     assert trolley.headers["cache-control"] == "no-store"
+
+
+def test_mishref_and_trolley_customer_reference_appear_on_new_invoice(client, db):
+    db.collection("customers").document("anncy-trolley").set({"prefix": "TRL", "invoice_header_reference": "102886"})
+    headers = {"Idempotency-Key": "trolley-mishref-invoice"}
+    trolley = client.post("/invoices", json={"customer_id": "anncy-trolley", "branch_id": "trolley-mishref",
+        "payment_method": "cash", "items": [{"product_id": "trolley-rose-1", "qty_milli": 1000}]}, headers=headers)
+    assert trolley.status_code == 201, trolley.text
+    details = client.get(f'/invoices/{trolley.json()["id"]}').json()
+    assert details["number"] == "TRL#01"
+    assert details["branch_name_en"] == "Mishref" and details["branch_name_ar"] == "مشرف"
+    assert details["invoice_header_reference"] == "102886"
+    assert db.data["customers/anncy-trolley"]["invoice_header_reference"] == "102886"
+    mutlaa = client.post("/invoices", json={"customer_id": "anncy-mutlaa", "branch_id": "mutlaa-n6",
+        "payment_method": "cash", "items": [{"product_id": "mutlaa-balloon", "qty_milli": 1000}]},
+        headers={"Idempotency-Key": "multaa-without-trolley-reference"})
+    assert mutlaa.status_code == 201, mutlaa.text
+    assert "invoice_header_reference" not in client.get(f'/invoices/{mutlaa.json()["id"]}').json()
 
 
 def test_customers_without_branches_and_unknown_customers(client, db):

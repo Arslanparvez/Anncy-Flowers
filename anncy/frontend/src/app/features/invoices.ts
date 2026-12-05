@@ -48,7 +48,10 @@ interface InvoiceConfirmation {
   <article class="invoice-paper">
     <div class="invoice-brand">
       <div class="invoice-identity"><img class="invoice-logo" src="/branding/anncy-logo.jpg" width="112" height="112" alt="ANNCY Flower Boutique"><div><h2>ANNCY FLOWERS</h2><p>أنسي للزهور · {{i.text('Kuwait','الكويت')}}</p></div></div>
-      <div class="invoice-reference"><p class="invoice-document-label">{{i.text('SALES INVOICE','فاتورة مبيعات')}}</p><h3><bdi>{{inv.number}}</bdi></h3><time [attr.datetime]="inv.created_at">{{i.date(inv.created_at)}}</time></div>
+      <div class="invoice-reference">
+        @if(inv.invoice_header_reference){<p class="invoice-header-reference invoice-document-label">{{i.text('Customer reference','مرجع العميل')}} <strong><bdi>{{inv.invoice_header_reference}}</bdi></strong></p>}
+        <p class="invoice-document-label">{{i.text('SALES INVOICE','فاتورة مبيعات')}}</p><h3><bdi>{{inv.number}}</bdi></h3><time [attr.datetime]="inv.created_at">{{i.date(inv.created_at)}}</time>
+      </div>
     </div>
     <div class="invoice-meta">
       <div class="invoice-bill-to"><small>{{i.text('Billed to','فاتورة إلى')}}</small><b>{{customerName(inv)}}</b></div>

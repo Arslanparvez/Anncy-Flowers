@@ -246,7 +246,7 @@ try{
   // Correcting an accidental paid sale must restore the amount due without changing its invoice source.
   await nav('/pos');await wait(`document.querySelector('[name="customer"]')?.options.length===4`,'POS ready for received-payment test');
   await edit('customer','anncy-trolley');await add('trolley-bouquet-rose');
-  await wait(`document.querySelector('[name="branch"]')?.options.length===20&&!document.querySelector('[name="branch"]').disabled`,'Trolley branches');await edit('branch','trolley-fintas');
+  await wait(`document.querySelector('[name="branch"]')?.options.length===21&&!document.querySelector('[name="branch"]').disabled`,'Trolley branches');await edit('branch','trolley-fintas');
   await evaluate(`(()=>{const input=document.querySelector('.cart-line input');input.value='20';input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await wait(`document.querySelector('.cart .total bdi').textContent.includes('161.860')`,'Trolley screenshot total');
   assert.equal(await evaluate(`document.querySelector('[name="payment-status"]').value`),'unpaid');

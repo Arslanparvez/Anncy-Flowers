@@ -202,6 +202,7 @@ def invoice_totals(lines, pricing: d.InvoicePricing):
 
 def sale(work: Work, body: d.Sale):
     simple = body.channel_id == pos_catalogue.CHANNEL_ID
+    invoice_header_reference = None
     if simple:
         branch = {}
         if body.branch_id is not None:
@@ -217,6 +218,7 @@ def sale(work: Work, body: d.Sale):
         # transactional prefix reservation and company-wide invoice counter.
         from .invoice_prefixes import reserve
         existing = work.read("customers", body.customer_id, required=False)
+        invoice_header_reference = (existing or {}).get("invoice_header_reference")
         prefix = reserve(work, body.customer_id, configured["name_en"],
                          (existing or {}).get("prefix") or configured["prefix"], existing)
         customer = {k: v for k, v in configured.items() if k != "products"}
@@ -294,6 +296,8 @@ def sale(work: Work, body: d.Sale):
         "payment_method": body.payment_method, "po_number": body.po_number, "external_ref": body.external_ref, "local_ref": body.local_ref,
         "tax_enabled": False,
     }
+    if invoice_header_reference:
+        record["invoice_header_reference"] = invoice_header_reference
     work.source("invoices", record)
     work.put("invoice_state", work.id, {"cancelled": False, "returned": {}, "refund_fils": 0})
     work.put("invoice_counters", counter_id, {"last_value": value})

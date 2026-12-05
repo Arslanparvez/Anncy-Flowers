@@ -80,8 +80,9 @@ try {
   await click('Open demonstration');
   await wait(`document.querySelector('[name="customer"]')?.options.length>=4`, 'POS configuration');
 
-  await chooseCustomer('anncy-trolley', 19);
+  await chooseCustomer('anncy-trolley', 20);
   const trolleyBranches = await branchValues();
+  assert(trolleyBranches.includes('trolley-mishref'));
   assert(trolleyBranches.every(id => id.startsWith('trolley-')));
   await add('trolley-rose-1');
   assert(await evaluate(`document.querySelector('.complete-sale').disabled`), 'Branch must be selected before checkout');
@@ -113,7 +114,7 @@ try {
   for (let attempt = 0; attempt < 100 && !heldRequest; attempt++) await sleep(50);
   assert(heldRequest);
   await chooseCustomer('anncy-mutlaa', 5);
-  await chooseCustomer('anncy-trolley', 19);
+  await chooseCustomer('anncy-trolley', 20);
   await edit('branch', 'trolley-fintas');
   await call('Fetch.failRequest', {requestId:heldRequest, errorReason:'Failed'});
   heldRequest = null;
@@ -148,7 +149,7 @@ try {
 
   await evaluate(`document.querySelector('nav a[href="/pos"]').click()`);
   await wait(`document.querySelector('[name="customer"]')?.options.length>=4`, 'return to POS');
-  await chooseCustomer('anncy-trolley', 19);
+  await chooseCustomer('anncy-trolley', 20);
   await edit('branch', 'trolley-fintas');
   await add('trolley-rose-1');
   await click('Create unpaid invoice');
@@ -168,7 +169,7 @@ try {
   await wait(`!document.querySelector('.complete-sale').disabled`, 'customers without branches can checkout');
   assert(!await evaluate(`!!document.querySelector('[name="branch"]')`));
   assert.deepEqual(errors, [], 'Browser runtime errors');
-  process.stdout.write('PASS: fresh customer branch API requests, 19/5 isolated options, stale responses, failed requests and retry, selected branches saved and printed in English/Arabic, customers without branches\n');
+  process.stdout.write('PASS: fresh customer branch API requests, 20/5 isolated options, stale responses, failed requests and retry, selected branches saved and printed in English/Arabic, customers without branches\n');
 } catch (error) {
   if (call) try { await writeFile(resolve(output, 'failure.png'), Buffer.from((await call('Page.captureScreenshot', {captureBeyondViewport:true})).data, 'base64')); } catch {}
   throw error;
