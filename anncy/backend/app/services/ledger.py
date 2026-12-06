@@ -869,6 +869,17 @@ def edit_expense(expense_id):
     return run
 
 
+def delete_expense(expense_id):
+    def run(work: Work, body: d.RecordRevision):
+        previous = work.read("expenses", expense_id)
+        if previous.get("revision", 0) != body.expected_revision:
+            raise HTTPException(409, "This expense has changed. Reload the records before deleting it.")
+        work.source("expense_deletions", {"expense_id": expense_id, "before": previous}, expense_id)
+        work.tx.delete(work.ref("expenses", expense_id))
+        return {"id": expense_id}
+    return run
+
+
 def customer_payment(work: Work, body: d.CustomerPayment):
     if body.receipt_file_id:
         file = work.read("file_metadata", body.receipt_file_id)

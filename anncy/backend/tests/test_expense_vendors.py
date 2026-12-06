@@ -105,6 +105,25 @@ def test_edit_expense_keeps_identity_and_receipt_and_updates_filtered_totals(cli
     assert client.get("/records/expenses", params={**params, "vendor_id": "uni-party"}).json()["items"] == []
 
 
+def test_admin_deletes_expense_from_totals_and_keeps_recovery_record(client):
+    client, db = client
+    saved = post_expense(client, "expense-to-delete", vendor_id="uni-party").json()
+    ident = saved["id"]
+    original = deepcopy(db.data[f"expenses/{ident}"])
+    path = f"/expenses/{ident}/delete"
+    headers = {"Idempotency-Key": "delete-single-expense"}
+    assert client.post(path, json={"expected_revision": 0}, headers=headers).status_code == 403
+    app.dependency_overrides[core.current_user] = lambda: {"id": "expense-admin", "role": "admin", "access_mode": "mvp"}
+    assert client.post(path, json={"expected_revision": 1}, headers=headers).status_code == 409
+    deleted = client.post(path, json={"expected_revision": 0}, headers=headers)
+    assert deleted.status_code == 200, deleted.text
+    assert client.post(path, json={"expected_revision": 0}, headers=headers).json() == deleted.json()
+    assert f"expenses/{ident}" not in db.data
+    assert db.data[f"expense_deletions/{ident}"]["before"] == original
+    params = {"start": "2026-11-01", "end": "2026-11-30"}
+    assert client.get("/records/expenses", params=params).json()["summary"] == {"total_fils": 0, "count": 0, "category_count": 0}
+
+
 def test_vendor_category_date_filters_and_totals_include_all_pages_and_legacy_rows(client):
     client, db = client
     for index in range(105):

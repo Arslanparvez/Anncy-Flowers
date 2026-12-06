@@ -1,8 +1,9 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectorRef, Component, computed, inject, signal } from '@angular/core';
 import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom, timeout } from 'rxjs';
 import { Api } from '../core/api.service';
+import { AuthService } from '../core/auth.service';
 import { I18n } from '../core/i18n.service';
 import { businessDate, scaled } from '../core/money';
 import { apiError } from '../core/api-error';
@@ -27,13 +28,19 @@ interface ExpenseRecord extends ExpenseBody {
   revision?: number;
 }
 
-@Component({selector:'app-expenses',imports:[FormsModule],styleUrl:'./expenses.css',templateUrl:'./expenses.html'})
+@Component({selector:'app-expenses',imports:[FormsModule],styleUrls:['./expenses.css','./invoice-confirmation.css'],templateUrl:'./expenses.html'})
 export class Expenses {
   readonly api=inject(Api);
   readonly i=inject(I18n);
+  private readonly auth=inject(AuthService);
+  private readonly changeDetector=inject(ChangeDetectorRef);
+  readonly canDelete=computed(()=>['admin','owner'].includes(this.auth.profile()?.role??''));
   readonly categories=[['salaries','Salaries','الرواتب'],['rent','Rent','الإيجار'],['transportation','Transportation','النقل'],['internet','Internet','الإنترنت'],['maintenance','Maintenance','الصيانة'],['packaging','Packaging','التغليف'],['flower_purchases','Flower purchases','مشتريات الزهور'],['other','Other','أخرى']];
   readonly rows=signal<ExpenseRecord[]>([]);
   readonly editing=signal<ExpenseRecord|null>(null);
+  readonly deleteTarget=signal<{row:ExpenseRecord;key:string}|null>(null);
+  readonly deleting=signal(false);
+  readonly deleteError=signal('');
   readonly cursor=signal<string|null>(null);
   readonly summary=signal<ExpenseSummary|null>(null);
   readonly loading=signal(false);
@@ -52,7 +59,7 @@ export class Expenses {
   readonly addingVendor=signal(false);
   readonly savingVendor=signal(false);
   readonly newVendorError=signal('');
-  readonly locked=computed(()=>this.busy()||this.uploading()||this.uncertain()||this.savingVendor());
+  readonly locked=computed(()=>this.busy()||this.uploading()||this.uncertain()||this.savingVendor()||this.deleting());
   readonly total=computed(()=>this.summary()?.total_fils??0);
   readonly recordCount=computed(()=>this.summary()?.count??0);
   readonly categoryCount=computed(()=>this.summary()?.category_count??0);
@@ -115,9 +122,9 @@ export class Expenses {
     finally{this.savingVendor.set(false);}
   }
 
-  async load(more=false,refresh=false){
+  async load(more=false,refresh=false,filters?:ExpenseFilters){
     if(this.editing()||(this.loading()&&!refresh))return;
-    const range=more?this.applied:this.selectedFilters();
+    const range=more?this.applied:filters??this.selectedFilters();
     if(!range||(more&&!this.cursor()))return;
     if(!/^\d{4}-\d{2}-\d{2}$/.test(range.start)||!/^\d{4}-\d{2}-\d{2}$/.test(range.end)||range.end<range.start||Date.parse(range.end)-Date.parse(range.start)>366*86400000){this.listError.set(this.i.text('Choose a valid date range of at most 366 days.','اختر فترة زمنية صحيحة لا تتجاوز ٣٦٦ يوماً.'));return;}
     const request=++this.loadRequest;
@@ -158,6 +165,31 @@ export class Expenses {
         : error;
       this.exportError.set(apiError(response,fallback));
     }finally{this.exporting.set(false);}
+  }
+
+  openDelete(dialog:HTMLDialogElement,row:ExpenseRecord){
+    if(!this.canDelete()||this.locked()||this.editing())return;
+    this.deleteError.set('');
+    this.deleteTarget.set({row,key:crypto.randomUUID()});
+    this.changeDetector.detectChanges();
+    dialog.showModal();
+  }
+
+  async confirmDelete(dialog:HTMLDialogElement){
+    const target=this.deleteTarget();
+    if(!target||!this.canDelete()||this.locked())return;
+    this.deleting.set(true);
+    this.deleteError.set('');
+    this.message.set('');
+    try{
+      await firstValueFrom(this.api.post(`expenses/${encodeURIComponent(target.row.id)}/delete`,
+        {expected_revision:target.row.revision??0},target.key).pipe(timeout(20000)));
+      dialog.close();
+      this.message.set(this.i.text('Expense deleted.','تم حذف المصروف.'));
+      await this.load(false,true,this.applied??undefined);
+    }catch(error){
+      this.deleteError.set(apiError(error,this.i.text('Could not delete the expense. Try again.','تعذر حذف المصروف. أعد المحاولة.')));
+    }finally{this.deleting.set(false);}
   }
 
   toggleEdit(row:ExpenseRecord, heading:HTMLElement){

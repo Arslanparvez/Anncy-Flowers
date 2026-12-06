@@ -19,6 +19,25 @@ class Input(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
 
+class RecordRevision(Input):
+    expected_revision: Annotated[StrictInt, Field(ge=0)]
+
+
+class CustomerBranchName(Input):
+    name_en: str = Field(default="", max_length=120)
+    name_ar: str = Field(default="", max_length=120)
+
+    @model_validator(mode="after")
+    def require_name(self):
+        if not self.name_en and not self.name_ar:
+            raise ValueError("Enter the branch name in English or Arabic")
+        return self
+
+
+class CustomerBranchEdit(CustomerBranchName, RecordRevision):
+    pass
+
+
 class SaleItem(Input):
     product_id: Id
     qty_milli: Quantity = Field(multiple_of=1000)

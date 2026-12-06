@@ -1,0 +1,14 @@
+:host { display: block; min-width: 0; margin-top: 16px; }
+.branch-directory-heading, .branch-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.branch-directory-heading { flex-wrap: wrap; margin-bottom: 12px; }
+.branch-directory-heading h3 { margin: 0; }
+.branch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.branch-actions button { min-height: 36px; padding: 6px 10px; }
+.branch-actions .branch-delete { color: #a53232; }
+.branch-list { margin: 0; padding: 0; list-style: none; max-height: 360px; overflow: auto; }
+.branch-list li { border-top: 1px solid var(--line); padding: 9px 0; }
+.branch-list li > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.branch-list .branch-actions { flex-shrink: 0; }
+.branch-form { background: #f7faf7; border: 1px solid var(--line); border-radius: 8px; padding: 14px; margin-bottom: 14px; }
+.branch-form label { margin-top: 0; }
+.branch-directory > .muted { margin: 8px 0; }

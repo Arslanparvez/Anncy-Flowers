@@ -74,10 +74,28 @@
         <td class="expense-vendor" [attr.data-label]="i.text('Vendor','المورد')">{{row.vendor_name||'—'}}</td>
         <td class="expense-bill" [attr.data-label]="i.text('Invoice / Bill ID','رقم الفاتورة')"><bdi>{{row.bill_id||'—'}}</bdi></td>
         <td class="expense-money" [attr.data-label]="i.text('Amount','المبلغ')"><bdi>{{i.amount(row.amount_fils)}}</bdi></td>
-        <td class="record-actions"><button type="button" class="ghost expense-edit-button" [disabled]="locked()||(!!editing()&&!editingRow)" [attr.aria-label]="(editingRow?i.text('Cancel edit for expense ','إلغاء تعديل المصروف '):i.text('Edit expense ','تعديل المصروف '))+(row.bill_id||row.description||row.date)" (click)="toggleEdit(row,expenseHeading)">{{editingRow?i.text('Cancel','إلغاء'):i.text('Edit','تعديل')}}</button></td>
+        <td class="record-actions"><div class="expense-row-actions">
+          <button type="button" class="ghost expense-edit-button" [disabled]="locked()||(!!editing()&&!editingRow)" [attr.aria-label]="(editingRow?i.text('Cancel edit for expense ','إلغاء تعديل المصروف '):i.text('Edit expense ','تعديل المصروف '))+(row.bill_id||row.description||row.date)" (click)="toggleEdit(row,expenseHeading)">{{editingRow?i.text('Cancel','إلغاء'):i.text('Edit','تعديل')}}</button>
+          @if(canDelete()){
+            <button type="button" class="ghost expense-delete-icon" [disabled]="locked()||!!editing()" [attr.aria-label]="i.text('Delete expense ','حذف المصروف ')+(row.bill_id||row.description||row.date)" [attr.title]="i.text('Delete expense','حذف المصروف')" (click)="openDelete(expenseDelete,row)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16m-14 0 1 14h10l1-14M9 7V4h6v3m-5 4v6m4-6v6"/></svg></button>
+          }
+        </div></td>
       </tr>}
       @empty{<tr><td colspan="5" class="empty-report"><div class="expense-empty"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3ZM9 7h6M9 11h6M9 15h3"/></svg></span><h3>{{loading()?i.text('Loading expenses…','جار تحميل المصروفات…'):hasLoaded()?i.text('No matching expenses','لا توجد مصروفات مطابقة'):i.text('Your expense records','سجل مصروفاتك')}}</h3><p>{{loading()?i.text('Your records will appear here shortly.','ستظهر سجلاتك هنا قريباً.'):hasLoaded()?i.text('Choose different filters, or add an expense.','اختر فلاتر أخرى أو أضف مصروفاً.'):i.text('Select Show expenses to load records.','اضغط عرض المصروفات لتحميل السجلات.')}}</p></div></td></tr>}
     </tbody></table></div>
     <div class="expense-records-footer"><span>{{i.text('Amounts shown in Kuwaiti dinars','المبالغ المعروضة بالدينار الكويتي')}}</span>@if(cursor()){<button type="button" class="ghost" [disabled]="loading()||!!editing()" (click)="load(true)">{{i.text('Load more','تحميل المزيد')}}</button>}</div>
   </section>
 </div>
+
+<dialog #expenseDelete class="invoice-confirmation" aria-labelledby="expense-delete-title" (cancel)="deleting()&&$event.preventDefault()" (close)="!expenseDelete.open&&deleteTarget.set(null)">
+  @if(deleteTarget();as target){
+    <h2 id="expense-delete-title">{{i.text('Delete expense?','حذف المصروف؟')}}</h2>
+    <p><bdi>{{target.row.description||target.row.bill_id||target.row.vendor_name}}</bdi></p>
+    <p><bdi>{{target.row.date}}</bdi> · <bdi>{{i.amount(target.row.amount_fils)}}</bdi></p>
+    @if(deleteError()){<div class="report-error" role="alert">{{deleteError()}}</div>}
+    <div class="invoice-confirmation-actions">
+      <button type="button" class="ghost" autofocus [disabled]="deleting()" (click)="expenseDelete.close()">{{i.text('Cancel','إلغاء')}}</button>
+      <button type="button" class="danger" [disabled]="deleting()" (click)="confirmDelete(expenseDelete)">{{deleting()?i.text('Deleting…','جار الحذف…'):i.text('Delete expense','حذف المصروف')}}</button>
+    </div>
+  }
+</dialog>

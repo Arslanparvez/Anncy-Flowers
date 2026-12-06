@@ -1,0 +1,55 @@
+<section class="report-panel branch-directory" aria-labelledby="company-branches-title">
+  <div class="branch-directory-heading">
+    <h3 id="company-branches-title">{{i.text('Branches','الفروع')}}</h3>
+    <div class="branch-actions">
+      <button type="button" class="ghost" [disabled]="loading()||locked()||!!draft()" (click)="load()">{{i.text('Refresh','تحديث')}}</button>
+      @if(canManage()){
+        <button type="button" class="primary" [disabled]="loading()||locked()||!!draft()" (click)="startDraft(null)">{{i.text('Add branch','إضافة فرع')}}</button>
+      }
+    </div>
+  </div>
+  @if(loadError()){<p class="report-error" role="alert">{{loadError()}}</p>}
+  @if(error()&&!deleteTarget()){<p class="report-error" role="alert">{{error()}}</p>}
+  @if(message()){<p class="success-message" role="status">{{message()}}</p>}
+  @if(draft();as form){
+    <form class="branch-form" (ngSubmit)="save()" [attr.aria-label]="form.branch?i.text('Edit branch','تعديل الفرع'):i.text('Add branch','إضافة فرع')">
+      <label>{{i.text('English branch name','اسم الفرع بالإنجليزية')}}<input name="branch-name-en" maxlength="120" dir="auto" [(ngModel)]="form.name_en" [required]="!form.name_ar.trim()" [disabled]="locked()"></label>
+      <label>{{i.text('Arabic branch name','اسم الفرع بالعربية')}}<input name="branch-name-ar" maxlength="120" dir="auto" [(ngModel)]="form.name_ar" [required]="!form.name_en.trim()" [disabled]="locked()"></label>
+      <div class="branch-actions">
+        <button type="button" class="ghost" [disabled]="locked()" (click)="cancelDraft()">{{i.text('Cancel','إلغاء')}}</button>
+        <button type="submit" class="primary" [disabled]="!canManage()||saving()||(!form.name_en.trim()&&!form.name_ar.trim())">{{saving()?i.text('Saving…','جار الحفظ…'):pending()?i.text('Retry save','إعادة محاولة الحفظ'):i.text('Save branch','حفظ الفرع')}}</button>
+      </div>
+    </form>
+  }
+  @if(loading()){<p class="muted" role="status">{{i.text('Loading branches…','جار تحميل الفروع…')}}</p>}
+  @if(rows().length){
+    <ul class="branch-list">
+      @for(branch of rows();track branch.id){
+        <li>
+          <div><bdi>{{i.name(branch)}}</bdi>@if(branch.name_ar&&branch.name_ar!==branch.name_en){<small class="block muted" dir="auto">{{i.lang()==='ar'?branch.name_en:branch.name_ar}}</small>}</div>
+          @if(canManage()){
+            <div class="branch-actions">
+              <button type="button" class="ghost" [disabled]="locked()||loading()||!!draft()" [attr.aria-label]="i.text('Edit branch ','تعديل الفرع ')+i.name(branch)" (click)="startDraft(branch)">{{i.text('Edit','تعديل')}}</button>
+              <button type="button" class="ghost branch-delete" [disabled]="locked()||loading()||!!draft()" [attr.aria-label]="i.text('Delete branch ','حذف الفرع ')+i.name(branch)" (click)="openDelete(branchDelete,branch)">{{i.text('Delete','حذف')}}</button>
+            </div>
+          }
+        </li>
+      }
+    </ul>
+  }@else if(!loading()&&!loadError()){
+    <p class="muted">{{i.text('This company has no branches.','لا توجد فروع لهذه الشركة.')}}</p>
+  }
+</section>
+
+<dialog #branchDelete class="invoice-confirmation" aria-labelledby="branch-delete-title" (cancel)="locked()&&$event.preventDefault()" (close)="!branchDelete.open&&deleteTarget.set(null)">
+  @if(deleteTarget();as branch){
+    <h2 id="branch-delete-title">{{i.text('Delete branch?','حذف الفرع؟')}}</h2>
+    <p><bdi>{{i.name(branch)}}</bdi></p>
+    <p>{{i.text('This branch will be removed from the branch list.','سيُزال هذا الفرع من قائمة الفروع.')}}</p>
+    @if(error()){<div class="report-error" role="alert">{{error()}}</div>}
+    <div class="invoice-confirmation-actions">
+      <button type="button" class="ghost" autofocus [disabled]="locked()" (click)="branchDelete.close()">{{i.text('Cancel','إلغاء')}}</button>
+      <button type="button" class="danger" [disabled]="saving()" (click)="confirmDelete(branchDelete)">{{saving()?i.text('Deleting…','جار الحذف…'):pending()?i.text('Retry deletion','إعادة محاولة الحذف'):i.text('Delete branch','حذف الفرع')}}</button>
+    </div>
+  }
+</dialog>

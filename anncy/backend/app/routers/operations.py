@@ -201,6 +201,11 @@ def edit_expense(expense_id: d.Id, body: d.ExpenseEdit, idempotency_key: Key, us
     return l.execute(f"expense.edit:{expense_id}", body, user, idempotency_key, l.edit_expense(expense_id))
 
 
+@router.post("/expenses/{expense_id}/delete")
+def delete_expense(expense_id: d.Id, body: d.RecordRevision, idempotency_key: Key, user=Depends(admin_only)):
+    return l.execute(f"expense.delete:{expense_id}", body, user, idempotency_key, l.delete_expense(expense_id))
+
+
 @router.get("/expense-vendors")
 def expense_vendors(user=Depends(current_user)):
     del user

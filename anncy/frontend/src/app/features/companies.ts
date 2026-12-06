@@ -6,19 +6,21 @@ import { Api } from '../core/api.service';
 import { I18n } from '../core/i18n.service';
 import { scaled } from '../core/money';
 import { apiError } from '../core/api-error';
+import { CompanyBranches } from './company-branches';
 
 interface Product { id: string; name_en: string; name_ar?: string; barcode?: string; sale_price_fils: number; }
 interface Company { id: string; name_en: string; name_ar?: string; prefix: string; products: Product[]; }
 interface ProductDraft { key: string; name_en: string; name_ar: string; barcode: string; price: number | null; }
 interface CompanyBody { name_en?: string; name_ar?: string; prefix?: string; products: {name_en: string; name_ar?: string; barcode?: string; sale_price_fils: number}[]; }
 
-@Component({selector:'app-companies',imports:[FormsModule,RouterLink],templateUrl:'./companies.html',styleUrl:'./companies.css'})
+@Component({selector:'app-companies',imports:[FormsModule,RouterLink,CompanyBranches],templateUrl:'./companies.html',styleUrl:'./companies.css'})
 export class Companies {
   readonly i=inject(I18n);private readonly api=inject(Api);
   readonly companies=signal<Company[]>([]);readonly selectedId=signal('');readonly query=signal('');
   readonly loading=signal(false);readonly saving=signal(false);readonly error=signal('');readonly listError=signal('');readonly message=signal('');
   readonly pending=signal<{key:string;body:CompanyBody}|null>(null);
-  readonly locked=computed(()=>this.saving()||!!this.pending());
+  readonly branchLocked=signal(false);
+  readonly locked=computed(()=>this.saving()||!!this.pending()||this.branchLocked());
   readonly selected=computed(()=>this.companies().find(c=>c.id===this.selectedId()));
   readonly filtered=computed(()=>{const q=this.query().trim().toLowerCase();return this.companies().filter(c=>!q||`${c.name_en} ${c.name_ar||''} ${c.prefix}`.toLowerCase().includes(q));});
   readonly productCount=computed(()=>this.companies().reduce((sum,c)=>sum+c.products.length,0));
@@ -36,7 +38,7 @@ export class Companies {
     finally{this.loading.set(false);}
   }
   async save(){
-    if(this.saving())return;this.error.set('');this.message.set('');
+    if(this.saving()||this.branchLocked())return;this.error.set('');this.message.set('');
     try{
       if(!this.pending()){
         if(!this.companyName.trim()&&!this.companyArabic.trim())throw new Error(this.i.text('Enter the company name in English or Arabic.','أدخل اسم الشركة بالإنجليزية أو العربية.'));
