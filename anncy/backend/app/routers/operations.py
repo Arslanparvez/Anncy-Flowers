@@ -5,7 +5,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response
 
 from .. import domain as d
 from ..core import admin_only, current_user, get_db, is_admin
@@ -243,10 +243,10 @@ def export_expenses(start: date, end: date, vendor_id: d.Id | None = None, categ
                      Decimal(amount).scaleb(-3)])
         total_fils += amount
     rows.append(["Total (KWD)", "", "", "", "", "", Decimal(total_fils).scaleb(-3)])
-    stream = workbook([("Expenses", rows)], column_widths={"Expenses": (15, 28, 22, 55, 24, 19, 17)})
+    file = workbook([("Expenses", rows)], column_widths={"Expenses": (15, 28, 22, 55, 24, 19, 17)}).getvalue()
     filename = f"anncy-expenses-{start}-{end}.xlsx"
-    return StreamingResponse(stream, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                             headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
+    return Response(file, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
 
 
 @router.get("/records/{kind}")

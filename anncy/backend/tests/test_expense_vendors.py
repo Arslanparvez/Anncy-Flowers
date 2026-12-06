@@ -143,6 +143,7 @@ def test_vendor_category_date_filters_and_totals_include_all_pages_and_legacy_ro
     assert export.status_code == 200
     assert export.headers["content-disposition"] == 'attachment; filename="anncy-expenses-2026-11-01-2026-11-30.xlsx"'
     assert export.headers["content-type"] == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    assert int(export.headers["content-length"]) == len(export.content) > 0
     with ZipFile(BytesIO(export.content)) as archive:
         sheet = ElementTree.fromstring(archive.read("xl/worksheets/sheet1.xml"))
     ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}

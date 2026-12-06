@@ -142,12 +142,15 @@ export class Expenses {
     this.exportError.set('');
     try{
       const blob=await firstValueFrom(this.api.expenseExcel(this.filterParams(range)).pipe(timeout(30000)));
+      if(!blob?.size)throw new Error(this.i.text('The Excel file was empty. Try downloading it again.','ملف Excel فارغ. حاول تنزيله مرة أخرى.'));
       const url=URL.createObjectURL(blob);
       const link=document.createElement('a');
       link.href=url;
       link.download=`anncy-expenses-${range.start}-${range.end}.xlsx`;
+      document.body.appendChild(link);
       link.click();
-      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      link.remove();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
     }catch(error){
       const fallback=this.i.text('Could not download expenses. Try again.','تعذر تنزيل المصروفات. أعد المحاولة.');
       const response=error instanceof HttpErrorResponse&&error.error instanceof Blob
