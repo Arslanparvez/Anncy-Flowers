@@ -3,7 +3,6 @@ import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom, timeout } from 'rxjs';
 import { Api } from '../core/api.service';
-import { AuthService } from '../core/auth.service';
 import { I18n } from '../core/i18n.service';
 import { businessDate, scaled } from '../core/money';
 import { apiError } from '../core/api-error';
@@ -32,9 +31,7 @@ interface ExpenseRecord extends ExpenseBody {
 export class Expenses {
   readonly api=inject(Api);
   readonly i=inject(I18n);
-  private readonly auth=inject(AuthService);
   private readonly changeDetector=inject(ChangeDetectorRef);
-  readonly canDelete=computed(()=>['admin','owner'].includes(this.auth.profile()?.role??''));
   readonly categories=[['salaries','Salaries','الرواتب'],['rent','Rent','الإيجار'],['transportation','Transportation','النقل'],['internet','Internet','الإنترنت'],['maintenance','Maintenance','الصيانة'],['packaging','Packaging','التغليف'],['flower_purchases','Flower purchases','مشتريات الزهور'],['other','Other','أخرى']];
   readonly rows=signal<ExpenseRecord[]>([]);
   readonly editing=signal<ExpenseRecord|null>(null);
@@ -168,7 +165,7 @@ export class Expenses {
   }
 
   openDelete(dialog:HTMLDialogElement,row:ExpenseRecord){
-    if(!this.canDelete()||this.locked()||this.editing())return;
+    if(this.locked()||this.editing())return;
     this.deleteError.set('');
     this.deleteTarget.set({row,key:crypto.randomUUID()});
     this.changeDetector.detectChanges();
@@ -177,7 +174,7 @@ export class Expenses {
 
   async confirmDelete(dialog:HTMLDialogElement){
     const target=this.deleteTarget();
-    if(!target||!this.canDelete()||this.locked())return;
+    if(!target||this.locked())return;
     this.deleting.set(true);
     this.deleteError.set('');
     this.message.set('');

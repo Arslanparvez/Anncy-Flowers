@@ -105,15 +105,17 @@ def test_edit_expense_keeps_identity_and_receipt_and_updates_filtered_totals(cli
     assert client.get("/records/expenses", params={**params, "vendor_id": "uni-party"}).json()["items"] == []
 
 
-def test_admin_deletes_expense_from_totals_and_keeps_recovery_record(client):
+def test_employee_deletes_expense_from_totals_and_keeps_recovery_record(client):
     client, db = client
     saved = post_expense(client, "expense-to-delete", vendor_id="uni-party").json()
     ident = saved["id"]
     original = deepcopy(db.data[f"expenses/{ident}"])
     path = f"/expenses/{ident}/delete"
     headers = {"Idempotency-Key": "delete-single-expense"}
-    assert client.post(path, json={"expected_revision": 0}, headers=headers).status_code == 403
-    app.dependency_overrides[core.current_user] = lambda: {"id": "expense-admin", "role": "admin", "access_mode": "mvp"}
+    app.dependency_overrides.pop(core.current_user)
+    assert client.post(path, json={"expected_revision": 0}, headers=headers).status_code == 401
+    app.dependency_overrides[core.current_user] = lambda: {
+        "id": "expense-test-coworker", "role": "employee", "access_mode": "mvp"}
     assert client.post(path, json={"expected_revision": 1}, headers=headers).status_code == 409
     deleted = client.post(path, json={"expected_revision": 0}, headers=headers)
     assert deleted.status_code == 200, deleted.text
