@@ -54,6 +54,9 @@ export class Api {
   }
   put<T = any>(path: string, body: unknown) { return this.http.put<T>(`${this.baseUrl}/${path}`, body); }
   excel(start: string, end: string) { return this.http.get(`${this.baseUrl}/exports/report.xlsx?start=${start}&end=${end}`, { responseType: 'blob' }); }
+  expenseExcel(params: URLSearchParams) {
+    return this.http.get(`${this.baseUrl}/exports/expenses.xlsx?${params}`, { responseType: 'blob' });
+  }
   statementExcel(customerId: string, start: string, end: string) {
     const params = new URLSearchParams({ customer_id: customerId, start, end });
     return this.http.get(`${this.baseUrl}/exports/statement.xlsx?${params.toString()}`, { responseType: 'blob' });

@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone
+from decimal import Decimal
 from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import StreamingResponse
 
 from .. import domain as d
 from ..core import admin_only, current_user, get_db, is_admin
 from ..expense_vendors import DEFAULT_VENDORS
 from ..services import ledger as l
 from ..services.invoice_edits import edit_invoice, edit_permissions
+from ..services.xlsx import workbook
 
 router = APIRouter(tags=["business operations"])
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=120)]
@@ -192,7 +195,7 @@ def add_expense_vendor(body: d.ExpenseVendor, idempotency_key: Key, user=Depends
     return l.execute("expense-vendor.create", body, user, idempotency_key, l.expense_vendor)
 
 
-def expense_records(start, end, limit, after, vendor_id, category):
+def _matching_expenses(start, end, vendor_id, category):
     if (end - start).days > 366 or end < start:
         raise HTTPException(422, "Select a valid range of at most 366 days")
     # Reuse the date index: vendor/category filters and totals cover the entire
@@ -208,6 +211,11 @@ def expense_records(start, end, limit, after, vendor_id, category):
         matching = [row for row in matching if row.get("vendor_id") == vendor_id]
     if category:
         matching = [row for row in matching if row.get("category") == category]
+    return matching
+
+
+def expense_records(start, end, limit, after, vendor_id, category):
+    matching = _matching_expenses(start, end, vendor_id, category)
     summary = {"total_fils": sum(row["amount_fils"] for row in matching),
                "count": len(matching), "category_count": len({row["category"] for row in matching})}
     offset = 0
@@ -219,6 +227,26 @@ def expense_records(start, end, limit, after, vendor_id, category):
     items = matching[offset:offset + limit]
     return {"items": items, "next_cursor": items[-1]["id"] if offset + limit < len(matching) else None,
             "summary": summary}
+
+
+@router.get("/exports/expenses.xlsx")
+def export_expenses(start: date, end: date, vendor_id: d.Id | None = None, category: d.ExpenseCategory | None = None,
+                    user=Depends(current_user)):
+    matching = _matching_expenses(start, end, vendor_id, category)
+    rows = [["Date", "Vendor", "Category", "Description", "Invoice / Bill No.", "Payment method", "Amount (KWD)"]]
+    total_fils = 0
+    for row in matching:
+        amount = row["amount_fils"]
+        rows.append([row["date"], row.get("vendor_name") or row.get("vendor_id") or "",
+                     (row.get("category") or "").replace("_", " ").capitalize(), row.get("description") or "",
+                     row.get("bill_id") or "", (row.get("payment_method") or "").replace("_", " ").capitalize(),
+                     Decimal(amount).scaleb(-3)])
+        total_fils += amount
+    rows.append(["Total (KWD)", "", "", "", "", "", Decimal(total_fils).scaleb(-3)])
+    stream = workbook([("Expenses", rows)], column_widths={"Expenses": (15, 28, 22, 55, 24, 19, 17)})
+    filename = f"anncy-expenses-{start}-{end}.xlsx"
+    return StreamingResponse(stream, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f'attachment; filename="{filename}"', "Cache-Control": "no-store"})
 
 
 @router.get("/records/{kind}")

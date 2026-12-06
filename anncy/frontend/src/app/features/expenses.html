@@ -50,7 +50,13 @@
     </form>
   </section>
   <section class="report-panel expense-records" [attr.aria-busy]="loading()">
-    <div class="expense-records-heading"><div><h2>{{i.text('Expense records','سجل المصروفات')}}</h2><p>{{i.text('Filter spending by vendor, category and period.','تصفية المصروفات حسب المورد والفئة والفترة.')}}</p></div><span class="badge expense-record-count">{{recordCount()}} {{i.text('records','سجلات')}}</span></div>
+    <div class="expense-records-heading">
+      <div><h2>{{i.text('Expense records','سجل المصروفات')}}</h2><p>{{i.text('Filter spending by vendor, category and period.','تصفية المصروفات حسب المورد والفئة والفترة.')}}</p></div>
+      <div class="expense-records-actions">
+        <span class="badge expense-record-count">{{recordCount()}} {{i.text('records','سجلات')}}</span>
+        <button type="button" class="ghost" [disabled]="!hasLoaded()||loading()||exporting()||rangeChanged()" (click)="downloadExcel()">{{exporting()?i.text('Downloading…','جار التنزيل…'):i.text('Download Excel','تنزيل Excel')}}</button>
+      </div>
+    </div>
     <form class="expense-range" #filters="ngForm" (ngSubmit)="filters.valid&&load()">
       <label>{{i.text('Month','الشهر')}}<input name="expense-month" type="month" [ngModel]="month" (ngModelChange)="selectMonth($event)" [disabled]="loading()||!!editing()"></label>
       <label>{{i.text('Vendor','المورد')}}<select name="expense-filter-vendor" [(ngModel)]="filterVendor" [disabled]="loading()||vendorsLoading()||!!editing()"><option value="">{{i.text('All vendors','جميع الموردين')}}</option>@for(vendor of vendors();track vendor.id){<option [value]="vendor.id">{{vendor.name}}</option>}</select></label>
@@ -60,6 +66,7 @@
       <button type="submit" class="ghost" [disabled]="loading()||!!editing()||filters.invalid">{{i.text('Show expenses','عرض المصروفات')}}</button>
     </form>
     @if(listError()){<div class="report-error expense-list-message" role="alert">{{listError()}}</div>}
+    @if(exportError()){<div class="report-error expense-list-message" role="alert">{{exportError()}}</div>}
     @if(rangeChanged()){<p class="expense-range-note" role="status">{{i.text('Select Show expenses to apply the changed filters.','اضغط عرض المصروفات لتطبيق الفلاتر الجديدة.')}}</p>}
     <div class="table-scroll"><table class="mobile-records"><thead><tr><th>{{i.text('Date','التاريخ')}}</th><th>{{i.text('Vendor','المورد')}}</th><th>{{i.text('Invoice / Bill ID','رقم الفاتورة')}}</th><th class="expense-money">{{i.text('Amount','المبلغ')}}</th><th><span class="sr-only">{{i.text('Actions','الإجراءات')}}</span></th></tr></thead><tbody>
       @for(row of rows();track row.id){@let editingRow = editing()?.id === row.id;<tr>

@@ -1,4 +1,7 @@
 from copy import deepcopy
+from io import BytesIO
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 import pytest
 from fastapi.testclient import TestClient
@@ -106,7 +109,8 @@ def test_vendor_category_date_filters_and_totals_include_all_pages_and_legacy_ro
     client, db = client
     for index in range(105):
         db.collection("expenses").document(f"expense-{index:03d}").set({
-            "date": "2026-11-15", "vendor_id": "uni-party", "category": "flower_purchases", "amount_fils": 1001})
+            "date": "2026-11-15", "vendor_id": "uni-party", "category": "flower_purchases", "amount_fils": 1001,
+            "description": "=1+2 & زهور" if index == 0 else "", "bill_id": f"{index:04d}"})
     for ident, values in {
         "rent": {"date": "2026-11-15", "vendor_id": "uni-party", "category": "rent", "amount_fils": 7000},
         "joy": {"date": "2026-11-15", "vendor_id": "joy", "category": "flower_purchases", "amount_fils": 8000},
@@ -134,6 +138,22 @@ def test_vendor_category_date_filters_and_totals_include_all_pages_and_legacy_ro
     assert client.get("/records/expenses", params={**params, "after": "joy"}).status_code == 422
     assert client.get("/records/expenses", params={**params, "category": "invalid"}).status_code == 422
     assert client.get("/records/expenses", params={**params, "end": "2026-10-01"}).status_code == 422
+
+    export = client.get("/exports/expenses.xlsx", params=params)
+    assert export.status_code == 200
+    assert export.headers["content-disposition"] == 'attachment; filename="anncy-expenses-2026-11-01-2026-11-30.xlsx"'
+    assert export.headers["content-type"] == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    with ZipFile(BytesIO(export.content)) as archive:
+        sheet = ElementTree.fromstring(archive.read("xl/worksheets/sheet1.xml"))
+    ns = {"s": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+    rows = sheet.findall("s:sheetData/s:row", ns)
+    assert len(rows) == 107
+    assert rows[0].findall("s:c/s:is/s:t", ns)[-1].text == "Amount (KWD)"
+    assert rows[1].findall("s:c/s:is/s:t", ns)[3].text == "=1+2 & زهور"
+    assert rows[-2].findall("s:c/s:is/s:t", ns)[4].text == "0104"
+    assert rows[1].find("s:c/s:v", ns).text == "1.001"
+    assert rows[-1].find("s:c/s:v", ns).text == "105.105"
+    assert sheet.find(".//s:f", ns) is None
 
 
 def test_overlarge_period_does_not_return_a_partial_total(client):

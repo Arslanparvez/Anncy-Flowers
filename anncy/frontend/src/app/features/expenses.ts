@@ -1,4 +1,5 @@
 import { Component, computed, inject, signal } from '@angular/core';
+import { HttpErrorResponse } from '@angular/common/http';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom, timeout } from 'rxjs';
 import { Api } from '../core/api.service';
@@ -38,6 +39,8 @@ export class Expenses {
   readonly loading=signal(false);
   readonly hasLoaded=signal(false);
   readonly listError=signal('');
+  readonly exporting=signal(false);
+  readonly exportError=signal('');
   readonly error=signal('');
   readonly message=signal('');
   readonly busy=signal(false);
@@ -72,6 +75,13 @@ export class Expenses {
   hasVendor(id:string){return this.vendors().some(vendor=>vendor.id===id);}
   private selectedFilters():ExpenseFilters {return {start:this.start,end:this.end,vendor_id:this.filterVendor,category:this.filterCategory};}
   rangeChanged(){const selected=this.selectedFilters();return !!this.applied&&Object.keys(selected).some(key=>selected[key as keyof ExpenseFilters]!==this.applied![key as keyof ExpenseFilters]);}
+
+  private filterParams(range:ExpenseFilters){
+    const params=new URLSearchParams({start:range.start,end:range.end});
+    if(range.vendor_id)params.set('vendor_id',range.vendor_id);
+    if(range.category)params.set('category',range.category);
+    return params;
+  }
 
   selectMonth(value:string){
     this.month=value;
@@ -112,11 +122,10 @@ export class Expenses {
     if(!/^\d{4}-\d{2}-\d{2}$/.test(range.start)||!/^\d{4}-\d{2}-\d{2}$/.test(range.end)||range.end<range.start||Date.parse(range.end)-Date.parse(range.start)>366*86400000){this.listError.set(this.i.text('Choose a valid date range of at most 366 days.','اختر فترة زمنية صحيحة لا تتجاوز ٣٦٦ يوماً.'));return;}
     const request=++this.loadRequest;
     this.loading.set(true);this.listError.set('');
-    if(!more){this.rows.set([]);this.cursor.set(null);this.summary.set(null);this.hasLoaded.set(false);}
+    if(!more){this.rows.set([]);this.cursor.set(null);this.summary.set(null);this.hasLoaded.set(false);this.exportError.set('');}
     try{
-      const params=new URLSearchParams({start:range.start,end:range.end,limit:'100'});
-      if(range.vendor_id)params.set('vendor_id',range.vendor_id);
-      if(range.category)params.set('category',range.category);
+      const params=this.filterParams(range);
+      params.set('limit','100');
       if(more&&this.cursor())params.set('after',this.cursor()!);
       const result=await firstValueFrom(this.api.get<{items:ExpenseRecord[];next_cursor:string|null;summary:ExpenseSummary}>(`records/expenses?${params}`).pipe(timeout(20000)));
       if(request!==this.loadRequest)return;
@@ -124,6 +133,28 @@ export class Expenses {
       this.cursor.set(result.next_cursor);this.summary.set(result.summary);this.applied={...range};this.hasLoaded.set(true);
     }catch(error){if(request===this.loadRequest)this.listError.set(apiError(error,this.i.text('Could not load expenses. Try again.','تعذر تحميل المصروفات. أعد المحاولة.')));}
     finally{if(request===this.loadRequest)this.loading.set(false);}
+  }
+
+  async downloadExcel(){
+    const range=this.applied;
+    if(!range||!this.hasLoaded()||this.loading()||this.exporting()||this.rangeChanged())return;
+    this.exporting.set(true);
+    this.exportError.set('');
+    try{
+      const blob=await firstValueFrom(this.api.expenseExcel(this.filterParams(range)).pipe(timeout(30000)));
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement('a');
+      link.href=url;
+      link.download=`anncy-expenses-${range.start}-${range.end}.xlsx`;
+      link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    }catch(error){
+      const fallback=this.i.text('Could not download expenses. Try again.','تعذر تنزيل المصروفات. أعد المحاولة.');
+      const response=error instanceof HttpErrorResponse&&error.error instanceof Blob
+        ? await error.error.text().then(text=>({error:JSON.parse(text)})).catch(()=>null)
+        : error;
+      this.exportError.set(apiError(response,fallback));
+    }finally{this.exporting.set(false);}
   }
 
   toggleEdit(row:ExpenseRecord, heading:HTMLElement){
