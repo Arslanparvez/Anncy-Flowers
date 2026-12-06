@@ -140,8 +140,8 @@ def test_branch_and_uploaded_receipt_are_saved_with_the_grouped_return(setup, mo
     assert client.get(receipt_path).json()["download_url"] == "https://storage.invalid/receipt"
 
 
-def test_journal_paginates_returns_without_splitting_their_products(setup):
-    _, client = setup
+def test_journal_paginates_returns_without_splitting_their_products(setup, monkeypatch):
+    db, client = setup
     assert post(client, body(), "earlier-return-key").status_code == 201
     assert post(client, body(), "newest-return-key").status_code == 201
     query = {"customer_id": CUSTOMER, "start": str(TODAY), "end": str(TODAY), "limit": 1}
@@ -150,6 +150,17 @@ def test_journal_paginates_returns_without_splitting_their_products(setup):
     assert len(first["items"][0]["items"]) == len(second["items"][0]["items"]) == 2
     assert first["items"][0]["id"] != second["items"][0]["id"]
     assert second["next_cursor"] is None
+
+    batches = []
+    get_all = db.get_all
+
+    def track_batch(refs, **options):
+        batches.append([ref.path for ref in refs if ref.path.startswith("company_returns/")])
+        return get_all(refs, **options)
+
+    monkeypatch.setattr(db, "get_all", track_batch)
+    both = client.get("/company-returns/journal", params={**query, "limit": 2}).json()["items"]
+    assert [batch for batch in batches if batch] == [[f"company_returns/{row['id']}" for row in both]]
 
 
 def test_edit_return_preserves_number_and_saved_price_and_replaces_its_credit(setup):
@@ -178,6 +189,7 @@ def test_edit_return_preserves_number_and_saved_price_and_replaces_its_credit(se
     assert response.status_code == 200, response.text
     edited = response.json()
     assert (edited["id"], edited["number"], edited["revision"]) == (return_id, saved["number"], 1)
+    assert edited["created_at"] == saved["created_at"]
     assert edited["refund_fils"] == 4500 and edited["balance_fils"] == -4500
     assert edited["receipt_filename"] == "receipt.pdf"
     assert client.post(path, json=changes, headers=headers).json() == edited

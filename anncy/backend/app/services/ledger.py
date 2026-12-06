@@ -46,6 +46,12 @@ class Work:
             raise HTTPException(409, f"{collection} record is inactive")
         return value
 
+    def prefetch(self, paths):
+        refs = {path: self.ref(*path) for path in paths if path not in self.reads}
+        path_by_ref = {ref.path: path for path, ref in refs.items()}
+        for snapshot in self.db.get_all(list(refs.values()), transaction=self.tx):
+            self.reads[path_by_ref[snapshot.reference.path]] = snapshot.to_dict()
+
     def put(self, collection, ident, data):
         self.writes.append((self.ref(collection, ident), data))
 
@@ -623,7 +629,23 @@ def standalone_company_return(work: Work, body: d.StandaloneCompanyReturn, *, re
     channel = pos_catalogue.CHANNEL_ID
     if not can_use(work.actor, channel, body.branch_id):
         raise HTTPException(403, "No access to company returns")
-    customer = pos_catalogue.customer(body.customer_id, db=work.db, transaction=work.tx)
+
+    return_id = return_id or work.id
+    original = previous or {}
+    old_file_id = original.get("receipt_file_id")
+    file_id = body.receipt_file_id or old_file_id
+    if isinstance(body, d.StandaloneCompanyReturnEdit) and body.remove_receipt:
+        file_id = None
+    changes_branch = body.branch_id and body.branch_id != original.get("branch_id")
+    paths = [(pos_catalogue.CATALOGUE_COLLECTION, body.customer_id), ("customer_account_balances", body.customer_id)]
+    if changes_branch:
+        paths.append((CUSTOMER_BRANCH_COLLECTION, body.branch_id))
+    if old_file_id != file_id:
+        paths.extend(("file_metadata", ident) for ident in (old_file_id, file_id) if ident)
+    work.prefetch(paths)
+
+    catalogue = work.read(pos_catalogue.CATALOGUE_COLLECTION, body.customer_id, required=False)
+    customer = pos_catalogue.customer_from_catalogue(body.customer_id, catalogue)
     if not customer:
         raise HTTPException(404, "Customer/company not found")
     branch = {}
@@ -635,11 +657,6 @@ def standalone_company_return(work: Work, body: d.StandaloneCompanyReturn, *, re
             raise HTTPException(422, "Select an active branch belonging to this company")
     branch_fields = {"branch_id": body.branch_id, "branch_name_en": branch.get("name_en", ""),
                      "branch_name_ar": branch.get("name_ar", "")}
-    return_id = return_id or work.id
-    old_file_id = previous.get("receipt_file_id") if previous else None
-    file_id = body.receipt_file_id or old_file_id
-    if isinstance(body, d.StandaloneCompanyReturnEdit) and body.remove_receipt:
-        file_id = None
     receipt = None
     if file_id and file_id != old_file_id:
         receipt = work.read("file_metadata", file_id, required=False) or {}
@@ -679,7 +696,6 @@ def standalone_company_return(work: Work, body: d.StandaloneCompanyReturn, *, re
         raise HTTPException(409, "Company product prices changed. Review the updated return credit.")
     previous_credit = previous["refund_fils"] if previous else 0
     balance = account(work, body.customer_id, previous_credit - total)
-    original = previous or {}
     source = {"schema_version": 2, "actor_uid": original.get("actor_uid", work.actor["id"]),
               "created_at": original.get("created_at", work.now)}
     if previous:
@@ -693,6 +709,7 @@ def standalone_company_return(work: Work, body: d.StandaloneCompanyReturn, *, re
     for index in range(len(lines), len(saved_lines)):
         work.tx.delete(work.ref("returns", f"{return_id}-{index:02d}"))
     result = {"id": return_id, "number": number, "customer_id": body.customer_id, "invoice_reference": reference,
+              "created_at": source["created_at"],
               "qty_milli": sum(item.qty_milli for item in body.items), "items": lines,
               "refund_fils": total, "balance_fils": balance, "settlement": "account_credit", **branch_fields}
     if receipt:

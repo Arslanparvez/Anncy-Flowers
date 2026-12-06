@@ -110,6 +110,13 @@ class Transaction:
 class MemoryDB:
     def __init__(self): self.data, self.lock = {}, RLock()
     def collection(self, name): return Query(self, name)
+    def get_all(self, references, field_paths=None, transaction=None):
+        with self.lock:
+            for reference in references:
+                data = self.data.get(reference.path)
+                if data is not None and field_paths is not None:
+                    data = {field: data[field] for field in field_paths if field in data}
+                yield Snapshot(reference, data)
     def transaction(self): return Transaction(self)
     def collections(self): return [self.collection(name) for name in {path.split("/")[0] for path in self.data}]
 

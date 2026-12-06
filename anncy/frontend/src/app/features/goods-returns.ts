@@ -15,6 +15,7 @@ interface ReturnRecord {
   id: string;
   number: string;
   date: string;
+  created_at: string;
   refund_fils: number;
   editable?: boolean;
   revision?: number;
@@ -22,11 +23,17 @@ interface ReturnRecord {
   branch_name_en?: string;
   branch_name_ar?: string;
   receipt_filename?: string;
-  invoice_reference?: string;
+  invoice_reference?: string | null;
   reason?: string;
   items: { id: string; product_id: string; name_en: string; name_ar?: string; qty_milli: number; condition: ReturnLine['condition'];
     unit_price_fils: number | null; refund_fils: number }[];
 }
+type SavedReturn = Omit<ReturnRecord, 'items' | 'date' | 'created_at'> & {
+  customer_id: string;
+  created_at?: string;
+  items: Omit<ReturnRecord['items'][number], 'id'>[];
+};
+interface HistoryRange { customer: string; start: string; end: string }
 interface ReturnBody {
   customer_id: string;
   branch_id: string | null;
@@ -47,7 +54,7 @@ export class GoodsReturns {
   readonly customers=signal<ReturnCompany[]>([]);readonly initializing=signal(true);readonly productsLoading=signal(false);
   readonly branches=signal<ReturnBranch[]>([]);readonly branchesLoading=signal(false);readonly branchError=signal('');
   readonly history=signal<ReturnRecord[]>([]);readonly historyCursor=signal<string|null>(null);readonly historyLoading=signal(false);readonly historyLoaded=signal(false);
-  readonly error=signal('');readonly historyError=signal('');readonly message=signal('');readonly result=signal<any>(null);readonly saving=signal(false);
+  readonly error=signal('');readonly historyError=signal('');readonly message=signal('');readonly result=signal<(SavedReturn & {edited:boolean})|null>(null);readonly saving=signal(false);
   readonly pending=signal<{body:ReturnBody;key:string}|null>(null);readonly locked=computed(()=>this.saving()||!!this.pending());
   readonly receipt=signal<File|null>(null);readonly uploading=signal(false);readonly receiptError=signal('');
   readonly details=signal<ReturnRecord|null>(null);readonly openingReceipt=signal(false);readonly downloadError=signal('');
@@ -56,7 +63,7 @@ export class GoodsReturns {
   readonly today=businessDate();readonly qtyText=formatQuantity;
   customerId=''; branchId=''; returnDate=this.today; invoiceReference=''; reason='';
   historyStart=businessDate().slice(0,7)+'-01';historyEnd=businessDate();
-  private appliedHistoryRange:{customer:string;start:string;end:string}|null=null;
+  private appliedHistoryRange:HistoryRange|null=null;
   private historyRequest=0;private branchRequest=0;private uploadedReceiptId:string|null=null;
   private editNeedsRefresh=false;
   readonly returnLines=signal<ReturnLine[]>([]);
@@ -80,6 +87,7 @@ export class GoodsReturns {
   hasBranch(id:string){return this.branches().some(branch=>branch.id===id);}
   conditionLabel(condition:string){return condition==='damaged'?this.i.text('Damaged','تالف'):this.i.text('Good','جيد');}
   private validRange(start:string,end:string){return /^\d{4}-\d{2}-\d{2}$/.test(start)&&/^\d{4}-\d{2}-\d{2}$/.test(end)&&end>=start&&Date.parse(end)-Date.parse(start)<=366*86400000;}
+  private selectedHistoryRange():HistoryRange { return {customer:this.customerId,start:this.historyStart,end:this.historyEnd}; }
   historyFiltersChanged(){const range=this.appliedHistoryRange;return !!range&&(range.customer!==this.customerId||range.start!==this.historyStart||range.end!==this.historyEnd);}
   private async loadCatalogue() {
     const configuration = await firstValueFrom(this.api.get<{customers: ReturnCompany[]}>('pos/configuration').pipe(timeout(20000)));
@@ -208,13 +216,57 @@ export class GoodsReturns {
       this.openingReceipt.set(false);
     }
   }
-  async loadHistory(more=false){
-    if(!this.customerId||this.editing())return;const range=more?this.appliedHistoryRange:{customer:this.customerId,start:this.historyStart,end:this.historyEnd};if(!range||more&&!this.historyCursor())return;
-    if(!this.validRange(range.start,range.end)){this.historyError.set(this.i.text('Choose a return date range of at most 366 days.','اختر فترة للمرتجعات لا تتجاوز ٣٦٦ يوماً.'));return;}
-    const request=++this.historyRequest;this.historyLoading.set(true);this.historyError.set('');if(!more){this.history.set([]);this.historyCursor.set(null);this.historyLoaded.set(false);}
-    try{const params=new URLSearchParams({customer_id:range.customer,start:range.start,end:range.end,limit:'100'});if(more&&this.historyCursor())params.set('after',this.historyCursor()!);const response=await firstValueFrom(this.api.get<{items:ReturnRecord[];next_cursor:string|null}>(`company-returns/journal?${params}`).pipe(timeout(20000)));if(request!==this.historyRequest)return;this.history.set(more?[...this.history(),...response.items]:response.items);this.historyCursor.set(response.next_cursor);this.historyLoaded.set(true);this.appliedHistoryRange={...range};}
-    catch(error){if(request===this.historyRequest)this.historyError.set(apiError(error,this.i.text('Could not load return records.','تعذر تحميل سجل المرتجعات.')));}
+  async loadHistory(more=false, saved?:ReturnRecord){
+    if(!this.customerId||this.editing())return;
+    const range=more?this.appliedHistoryRange:this.selectedHistoryRange();
+    const cursor=more?this.historyCursor():null;
+    if(!range||(more&&!cursor))return;
+    if(!this.validRange(range.start,range.end)){
+      this.historyError.set(this.i.text('Choose a return date range of at most 366 days.','اختر فترة للمرتجعات لا تتجاوز ٣٦٦ يوماً.'));
+      return;
+    }
+    const request=++this.historyRequest;
+    this.historyLoading.set(true);
+    this.historyError.set('');
+    if(!more&&(!this.appliedHistoryRange||this.historyFiltersChanged())){
+      if(!saved)this.history.set([]);
+      this.historyCursor.set(null);
+      this.historyLoaded.set(false);
+    }
+    try{
+      const params=new URLSearchParams({customer_id:range.customer,start:range.start,end:range.end,limit:'100'});
+      if(cursor)params.set('after',cursor);
+      const response=await firstValueFrom(this.api.get<{items:ReturnRecord[];next_cursor:string|null}>(`company-returns/journal?${params}`).pipe(timeout(20000)));
+      if(request!==this.historyRequest)return;
+      const retained=more?this.history():saved&&response.next_cursor?[saved]:[];
+      this.history.set(this.mergeHistory(retained,response.items));
+      this.historyCursor.set(response.next_cursor);
+      this.historyLoaded.set(true);
+      this.appliedHistoryRange=range;
+    }catch(error){if(request===this.historyRequest)this.historyError.set(apiError(error,this.i.text('Could not load return records.','تعذر تحميل سجل المرتجعات.')));}
     finally{if(request===this.historyRequest)this.historyLoading.set(false);}
+  }
+
+  private mergeHistory(existing:ReturnRecord[], updated:ReturnRecord[]){
+    const records=new Map(existing.map(row=>[row.id,row]));
+    for(const row of updated)records.set(row.id,row);
+    return [...records.values()].sort((a,b)=>b.date.localeCompare(a.date)
+      || Date.parse(b.created_at)-Date.parse(a.created_at) || b.id.localeCompare(a.id));
+  }
+
+  private showSavedReturn(response:SavedReturn, body:ReturnBody, editing:ReturnRecord|null){
+    const row:ReturnRecord={...response,date:body.date,reason:body.reason,editable:true,
+      created_at:response.created_at??editing?.created_at??new Date().toISOString(),
+      items:response.items.map((item,index)=>({...item,id:`${response.id}-${String(index).padStart(2,'0')}`}))};
+    if(!this.validRange(this.historyStart,this.historyEnd)||row.date<this.historyStart||row.date>this.historyEnd){
+      this.historyStart=row.date.slice(0,7)+'-01';
+      this.historyEnd=row.date;
+    }
+    const range=this.selectedHistoryRange();
+    const reload=!response.created_at||!this.historyLoaded()||this.historyLoading()||this.historyFiltersChanged()
+      || (this.historyCursor()===row.id&&editing?.date!==row.date);
+    this.history.update(rows=>this.mergeHistory(rows.filter(item=>item.date>=range.start&&item.date<=range.end),[row]));
+    if(reload)void this.loadHistory(false,row);
   }
   async submit(){
     if(this.saving())return;this.error.set('');this.message.set('');this.receiptError.set('');
@@ -249,7 +301,7 @@ export class GoodsReturns {
       this.saving.set(true);
       const original=this.pending()!;
       const path=editing ? `company-returns/${encodeURIComponent(editing.id)}/edit` : 'company-returns/standalone';
-      const response=await firstValueFrom(this.api.post(path,original.body,original.key).pipe(timeout(20000)));
+      const response=await firstValueFrom(this.api.post<SavedReturn>(path,original.body,original.key).pipe(timeout(20000)));
       this.pending.set(null);
       this.editing.set(null);
       this.editNeedsRefresh=false;
@@ -260,8 +312,7 @@ export class GoodsReturns {
       if (editing) { this.branchId=''; this.returnDate=this.today; }
       this.clearReceipt();
       this.returnLines.set([{productId:'',quantity:1,condition:'good'}]);
-      if(original.body.date<this.historyStart||original.body.date>this.historyEnd){this.historyStart=original.body.date.slice(0,7)+'-01';this.historyEnd=original.body.date;}
-      this.saving.set(false);await this.loadHistory();
+      this.showSavedReturn(response,original.body,editing);
     }catch(error:any){
       const definitive=error.status>0&&error.status<500&&error.status!==408&&error.status!==429;
       if(definitive||!this.pending())this.pending.set(null);

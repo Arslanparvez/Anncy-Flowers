@@ -9,6 +9,7 @@ discount; only the listed unit prices apply unless a discount is entered manuall
 from copy import deepcopy
 
 CHANNEL_ID = "anncy"
+CATALOGUE_COLLECTION = "pos_company_catalogues"
 COMPANY = {"id": CHANNEL_ID, "name_en": "Anncy Flowers", "name_ar": "أنسي للزهور"}
 
 
@@ -51,7 +52,7 @@ def all_customers(db=None):
     if db is None:
         from .core import get_db
         db = get_db()
-    snapshots = list(db.collection("pos_company_catalogues").limit(1001).stream())
+    snapshots = list(db.collection(CATALOGUE_COLLECTION).limit(1001).stream())
     if len(snapshots) > 1000:
         from fastapi import HTTPException
         raise HTTPException(422, "Company catalogue exceeds 1000 companies; contact support")
@@ -80,8 +81,11 @@ def customer(ident, db=None, transaction=None):
     if db is None:
         from .core import get_db
         db = get_db()
-    snapshot = db.collection("pos_company_catalogues").document(ident).get(transaction=transaction)
-    data = snapshot.to_dict() if snapshot.exists else None
+    snapshot = db.collection(CATALOGUE_COLLECTION).document(ident).get(transaction=transaction)
+    return customer_from_catalogue(ident, snapshot.to_dict())
+
+
+def customer_from_catalogue(ident, data):
     if data is None:
         data = next((row for row in CUSTOMERS if row["id"] == ident), None)
     return _public_customer(ident, data) if data and data.get("active", True) else None

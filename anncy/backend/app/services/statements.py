@@ -47,11 +47,14 @@ def _amount(row, field):
 
 
 def _customer_data(db, customer_id):
-    customer = db.collection("customers").document(customer_id).get()
-    configured = pos_catalogue.customer(customer_id, db=db)
-    if not customer.exists and not configured:
+    refs = [db.collection(collection).document(customer_id)
+            for collection in ("customers", pos_catalogue.CATALOGUE_COLLECTION)]
+    snapshots = {snapshot.reference.path: snapshot.to_dict() for snapshot in db.get_all(refs)}
+    customer = snapshots.get(refs[0].path)
+    configured = pos_catalogue.customer_from_catalogue(customer_id, snapshots.get(refs[1].path))
+    if customer is None and not configured:
         raise HTTPException(404, "Customer/company not found")
-    existing = customer.to_dict() if customer.exists else {}
+    existing = customer or {}
     data = {**existing, **({k: v for k, v in configured.items() if k != "products"} if configured else {})}
     if existing.get("prefix"):
         data["prefix"] = existing["prefix"]
@@ -270,9 +273,14 @@ def company_return_journal(customer_id, start, end, actor, limit=100, after=None
         raise HTTPException(422, "Invalid cursor for the selected return dates")
     page = _page(list(records.values()), cursor, limit,
                  lambda row: (row["date"], _timestamp(row["created_at"]), row["id"]))
+    if not page["items"]:
+        return page
+    refs = [db.collection("company_returns").document(row["id"]) for row in page["items"]]
+    fields = ("customer_id", "channel_id", "branch_id", "standalone_company_return", "revision", "receipt_file_id", "receipt_filename")
+    headers = {snapshot.id: snapshot.to_dict() for snapshot in db.get_all(refs, field_paths=fields) if snapshot.exists}
     for row in page["items"]:
         row["items"].sort(key=lambda line: line["id"])
-        header = db.collection("company_returns").document(row["id"]).get().to_dict() or {}
+        header = headers.get(row["id"], {})
         if (header.get("customer_id") == customer_id
                 and can_use(actor, header.get("channel_id") or pos_catalogue.CHANNEL_ID, header.get("branch_id"))):
             row["editable"] = header.get("standalone_company_return") is True and header.get("revision", 0) == row["revision"]
