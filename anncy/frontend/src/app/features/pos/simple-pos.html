@@ -1,10 +1,30 @@
 <header class="page-heading">
-  <div><p class="eyebrow">{{i.text('SALES WORKSPACE','مساحة المبيعات')}}</p><h1>{{i.text('Point of sale','نقطة البيع')}}</h1><p class="muted">{{i.text('A fresh sale starts with the right customer.','تبدأ عملية البيع باختيار العميل المناسب.')}}</p></div>
+  <div><p class="eyebrow">{{i.text('SALES WORKSPACE','مساحة المبيعات')}}</p><h1>{{i.text('Point of sale','نقطة البيع')}}</h1></div>
   <div class="register-currency"><span>KWD</span><small>{{i.text('Kuwaiti Dinar','دينار كويتي')}}</small></div>
 </header>
-@if(error()){<div class="report-error" role="alert">{{error()}} @if(!customers().length&&!loading()){<button type="button" class="ghost" (click)="initialize()">{{i.text('Retry','إعادة المحاولة')}}</button>}</div>}
+@if(error()){<div class="report-error" role="alert">{{error()}}</div>}
 @if(notice()){<div class="success-message" role="status">{{notice()}}</div>}
 
+<div class="sale-modes" role="group" [attr.aria-label]="i.text('Sale type','نوع البيع')">
+  <button type="button" class="ghost" [attr.aria-pressed]="!cashMode()" [disabled]="locked()" (click)="changeSaleMode(false)">{{i.text('Company sale','بيع للشركات')}}</button>
+  <button type="button" class="ghost" [attr.aria-pressed]="cashMode()" [disabled]="locked()" (click)="changeSaleMode(true)">{{i.text('Cash Sell','بيع نقدي')}}</button>
+</div>
+
+@if(cashMode()){
+  <section class="register-panel cash-sale-panel">
+    <div class="register-panel-heading"><div class="panel-title"><div><h2>{{i.text('Cash Sell','بيع نقدي')}}</h2></div></div></div>
+    <form class="cash-sale-form" #cashForm="ngForm" (ngSubmit)="(uncertain()||cashForm.valid)&&complete()">
+      <label>{{i.text('Description','الوصف')}}<input name="cash-description" [(ngModel)]="cashDescription" [disabled]="locked()" maxlength="500" required></label>
+      <label>{{i.text('Amount (KWD)','المبلغ (د.ك)')}}<input name="cash-amount" type="number" inputmode="decimal" min="0.001" max="1000000" step="0.001" [(ngModel)]="cashAmount" [disabled]="locked()" [attr.aria-describedby]="cashAmount!==null&&!cashAmountFils()?'cash-amount-error':null" placeholder="0.000" required></label>
+      @if(cashAmount!==null&&!cashAmountFils()){
+        <p id="cash-amount-error" class="quantity-error" role="status">{{i.text('Enter a positive amount with up to three decimal places.','أدخل مبلغاً موجباً بثلاث منازل عشرية كحد أقصى.')}}</p>
+      }
+      <button type="submit" class="primary full complete-sale" [disabled]="saving()||(!uncertain()&&(cashForm.invalid||!cashDescription.trim()||!cashAmountFils()))">{{saving()?i.text('Saving…','جار الحفظ…'):uncertain()?i.text('Retry original sale','إعادة محاولة البيع الأصلي'):i.text('Create cash invoice','إنشاء فاتورة نقدية')}}</button>
+    </form>
+    <ng-container [ngTemplateOutlet]="saleFeedback"></ng-container>
+  </section>
+}@else{
+@if(catalogueError()){<div class="report-error" role="alert">{{catalogueError()}} <button type="button" class="ghost" [disabled]="loading()" (click)="initialize()">{{i.text('Retry','إعادة المحاولة')}}</button></div>}
 <section class="scope-bar sale-context" [attr.aria-label]="i.text('Sale customer','عميل البيع')">
   <label class="company-field"><span>{{i.text('Selling company','الشركة البائعة')}}</span><div class="company-identity"><img src="/branding/anncy-logo.jpg" alt="" width="36" height="36"><input name="company" value="Anncy Flowers" readonly [attr.aria-label]="i.text('Selling company','الشركة البائعة')"><span class="company-fixed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10V7a4 4 0 0 1 8 0v3M6 10h12v11H6V10Z"/></svg></span></div></label>
   <label class="customer-field"><span>{{i.text('Customer','العميل')}} <small>{{i.text('Select to load their product prices','اختر لعرض أسعار منتجاته')}}</small></span><select name="customer" [disabled]="locked()||loading()" [ngModel]="customer" (ngModelChange)="changeCustomer($event)"><option value="">{{i.text('Select a customer','اختر العميل')}}</option>@for(c of customers();track c.id){<option [value]="c.id">{{i.name(c)}}</option>}</select></label>
@@ -54,7 +74,12 @@
     @if(validPayment()&&cart().length){<div class="payment-summary" role="status"><div class="row"><span>{{i.text('Paid now','المدفوع الآن')}}</span><bdi>{{i.amount(payment==='on_account'?0:total())}}</bdi></div><div class="row"><span>{{i.text('Outstanding','المبلغ المستحق')}}</span><bdi>{{i.amount(payment==='on_account'?total():0)}}</bdi></div></div>}
     <button type="button" class="primary full complete-sale" [disabled]="saving()||loading()||!customer||!cart().length||invalidQuantity()||!validPayment()||!validBranch()" (click)="complete()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>{{saving()?i.text('Saving…','جار الحفظ…'):uncertain()?i.text('Retry original sale','إعادة محاولة البيع الأصلي'):paymentStatus==='unpaid'?i.text('Create unpaid invoice','إنشاء فاتورة غير مدفوعة'):i.text('Complete sale','إتمام البيع')}}</button>
     <button type="button" class="ghost clear-sale" [disabled]="locked()||!cart().length" (click)="clear()">{{i.text('Clear cart','تفريغ السلة')}}</button>
-    @if(uncertain()){<p class="payment-help" role="status">{{i.text('The sale result is unconfirmed. Retry the original sale to confirm it without creating a duplicate.','لم تُؤكَّد نتيجة البيع. أعد محاولة البيع الأصلي لتأكيده دون إنشاء بيع مكرر.')}}</p>}
-    @if(receipt();as r){<div class="receipt-result" role="status"><span class="receipt-check" aria-hidden="true">✓</span><h3>{{i.text('Invoice','الفاتورة')}} <bdi>{{r.number}}</bdi> {{i.text('issued','صادرة')}}</h3><p>{{r.payment_method==='on_account'?i.text('Unpaid · payment pending','غير مدفوع · بانتظار الدفع'):i.text('Paid in full','مدفوع بالكامل')}}</p><a [routerLink]="['/invoices',r.id]">{{i.text('View & print invoice','عرض وطباعة الفاتورة')}}</a></div>}
+    <ng-container [ngTemplateOutlet]="saleFeedback"></ng-container>
   </aside>
 </div>
+}
+
+<ng-template #saleFeedback>
+  @if(uncertain()){<p class="payment-help" role="status">{{i.text('The sale result is unconfirmed. Retry the original sale to confirm it without creating a duplicate.','لم تُؤكَّد نتيجة البيع. أعد محاولة البيع الأصلي لتأكيده دون إنشاء بيع مكرر.')}}</p>}
+  @if(receipt();as r){<div class="receipt-result" role="status"><span class="receipt-check" aria-hidden="true">✓</span><h3>{{i.text('Invoice','الفاتورة')}} <bdi>{{r.number}}</bdi> {{i.text('issued','صادرة')}}</h3><p>{{r.payment_method==='on_account'?i.text('Unpaid · payment pending','غير مدفوع · بانتظار الدفع'):i.text('Paid in full','مدفوع بالكامل')}}</p><a [routerLink]="['/invoices',r.id]">{{i.text('View & print invoice','عرض وطباعة الفاتورة')}}</a></div>}
+</ng-template>

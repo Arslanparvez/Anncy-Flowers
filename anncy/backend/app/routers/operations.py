@@ -23,6 +23,11 @@ def invoice(body: d.Sale, idempotency_key: Key, user=Depends(current_user)):
     return l.execute("invoice.create", body, user, idempotency_key, l.sale)
 
 
+@router.post("/invoices/cash-sell", status_code=201)
+def cash_sell(body: d.CashSell, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute("invoice.create", body, user, idempotency_key, l.cash_sell)
+
+
 @router.post("/invoices/{invoice_id}/cancel")
 def cancel(invoice_id: d.Id, body: d.Cancel, idempotency_key: Key, user=Depends(current_user)):
     return l.execute(f"invoice.cancel:{invoice_id}", body, user, idempotency_key, l.cancellation(invoice_id))

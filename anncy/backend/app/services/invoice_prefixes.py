@@ -4,6 +4,7 @@ import unicodedata
 
 from fastapi import HTTPException
 
+from ..pos_catalogue import CASH_SELL_OWNER, CASH_SELL_PREFIX
 from .ledger import Work
 
 
@@ -16,7 +17,7 @@ def company_initials(name: str) -> str:
 
 
 def available(work: Work, prefix: str, customer_id: str) -> bool:
-    if prefix == "POS":
+    if prefix == "POS" or (prefix == CASH_SELL_PREFIX and customer_id != CASH_SELL_OWNER):
         return False
     reservation = work.read("invoice_prefixes", prefix, required=False)
     if reservation and reservation.get("customer_id") != customer_id:
@@ -31,6 +32,8 @@ def reserve(work: Work, customer_id: str, name: str, requested: str | None, exis
     if prefix:
         prefix = prefix.upper()
         if not available(work, prefix, customer_id):
+            if prefix == CASH_SELL_PREFIX and customer_id != CASH_SELL_OWNER:
+                raise HTTPException(409, "CS is reserved for Cash Sell invoices")
             detail = "POS is reserved for walk-in sales without a customer/company" if prefix == "POS" else "Prefix is reserved by another company"
             raise HTTPException(409, detail)
     else:

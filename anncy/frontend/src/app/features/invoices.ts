@@ -60,7 +60,13 @@ interface InvoiceConfirmation {
       <div><small>{{i.text('Payment status','حالة الدفع')}}</small><b>{{payment(inv.payment_method)}}</b></div>
       <div><small>{{i.text('Invoice status','حالة الفاتورة')}}</small><span class="invoice-status" [class.is-cancelled]="inv.status==='cancelled'"><span aria-hidden="true"></span>{{inv.status==='cancelled'?i.text('Cancelled','ملغاة'):i.text('Issued','صادرة')}}</span></div>
     </div>
-    <div class="table-scroll"><table class="invoice-line-table"><thead><tr><th>{{i.text('Product','المنتج')}}</th><th>{{i.text('Quantity','الكمية')}}</th><th>{{i.text('Unit price','سعر الوحدة')}}</th><th>{{i.text('Discount','الخصم')}}</th><th>{{i.text('Total','الإجمالي')}}</th></tr></thead><tbody>@for(line of inv.lines;track line.product_id){<tr><td><b>{{i.name(line)}}</b><small class="block"><bdi>{{line.barcode}}</bdi></small></td><td><bdi>{{qty(line.qty_milli)}}</bdi></td><td><bdi>{{i.amount(line.unit_price_fils)}}</bdi></td><td><bdi>{{i.amount(line.discount_fils)}}</bdi></td><td><bdi>{{i.amount(line.total_fils)}}</bdi></td></tr>}</tbody></table></div>
+    @if(inv.cash_sell){
+      <div class="table-scroll"><table class="invoice-line-table"><thead><tr><th>{{i.text('Description','الوصف')}}</th><th>{{i.text('Amount','المبلغ')}}</th></tr></thead><tbody>
+        @for(line of inv.lines;track line.product_id){<tr><td dir="auto" style="overflow-wrap:anywhere">{{i.name(line)}}</td><td><bdi>{{i.amount(line.total_fils)}}</bdi></td></tr>}
+      </tbody></table></div>
+    }@else{
+      <div class="table-scroll"><table class="invoice-line-table"><thead><tr><th>{{i.text('Product','المنتج')}}</th><th>{{i.text('Quantity','الكمية')}}</th><th>{{i.text('Unit price','سعر الوحدة')}}</th><th>{{i.text('Discount','الخصم')}}</th><th>{{i.text('Total','الإجمالي')}}</th></tr></thead><tbody>@for(line of inv.lines;track line.product_id){<tr><td><b>{{i.name(line)}}</b><small class="block"><bdi>{{line.barcode}}</bdi></small></td><td><bdi>{{qty(line.qty_milli)}}</bdi></td><td><bdi>{{i.amount(line.unit_price_fils)}}</bdi></td><td><bdi>{{i.amount(line.discount_fils)}}</bdi></td><td><bdi>{{i.amount(line.total_fils)}}</bdi></td></tr>}</tbody></table></div>
+    }
     <div class="invoice-bottom">
       <div class="invoice-order-notes">
         @if(inv.po_number){<div><small>{{i.text('P.O. number','رقم أمر الشراء')}}</small><bdi>{{inv.po_number}}</bdi></div>}

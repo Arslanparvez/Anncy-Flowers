@@ -288,8 +288,6 @@ def sale(work: Work, body: d.Sale):
     total = totals["total_fils"]
     if body.payment_method == "on_account":
         account(work, body.customer_id, total)
-    for n, line in enumerate(lines):
-        work.put(f"invoices/{work.id}/lines", f"{n:03d}", line)
     commission = d.rounded_ratio(total * int(channel.get("commission_bps", 0)), 10000)
     record = {
         "number": number, "prefix": prefix, "sequence": value, "status": "active",
@@ -308,13 +306,49 @@ def sale(work: Work, body: d.Sale):
     }
     if invoice_header_reference:
         record["invoice_header_reference"] = invoice_header_reference
+    return _write_invoice(work, record, counter_id, external_key)
+
+
+def cash_sell(work: Work, body: d.CashSell):
+    from .invoice_prefixes import reserve
+
+    company = pos_catalogue.COMPANY
+    if not can_use(work.actor, company["id"]):
+        raise HTTPException(403, "No access to the Cash Sell register")
+    prefix = reserve(work, pos_catalogue.CASH_SELL_OWNER, "Cash Sell", pos_catalogue.CASH_SELL_PREFIX, None)
+    counter_id = "cash-sell"
+    counter = work.read("invoice_counters", counter_id, required=False) or {}
+    value = counter.get("last_value", 0) + 1
+    amount = body.amount_fils
+    line = {
+        "product_id": "cash-sell-description", "name_en": body.description, "name_ar": "", "barcode": "", "unit": "piece",
+        "qty_milli": 1000, "unit_price_fils": amount, "gross_fils": amount, "total_fils": amount,
+        "discount_fils": 0, "cost_fils": 0,
+    }
+    record = {
+        "number": f"{prefix}#{value:02d}", "prefix": prefix, "sequence": value, "status": "active", "cash_sell": True,
+        "channel_id": company["id"], "branch_id": None, "customer_id": None, "warehouse_id": None,
+        "group": "direct", "inventory_tracked": False, "platform": None,
+        "company_name_en": company["name_en"], "company_name_ar": company["name_ar"],
+        "channel_name_en": company["name_en"], "channel_name_ar": company["name_ar"],
+        "branch_name_en": "", "branch_name_ar": "", "customer_name_en": "Cash Sell", "customer_name_ar": "بيع نقدي",
+        "lines": [line], "subtotal_fils": amount, "total_fils": amount, "discount_fils": 0, "discount_bps": 0,
+        "discount_type": "none", "cost_fils": 0, "commission_fils": 0, "payment_method": "cash",
+        "po_number": None, "external_ref": None, "local_ref": None, "tax_enabled": False,
+    }
+    return _write_invoice(work, record, counter_id)
+
+
+def _write_invoice(work, record, counter_id, external_key=None):
+    for index, line in enumerate(record["lines"]):
+        work.put(f"invoices/{work.id}/lines", f"{index:03d}", line)
     work.source("invoices", record)
     work.put("invoice_state", work.id, {"cancelled": False, "returned": {}, "refund_fils": 0})
-    work.put("invoice_counters", counter_id, {"last_value": value})
+    work.put("invoice_counters", counter_id, {"last_value": record["sequence"]})
     if external_key:
         work.put("external_orders", external_key, {"invoice_id": work.id})
-    return {"id": work.id, "number": number, "total_fils": total, "channel_id": body.channel_id,
-            "branch_id": body.branch_id, "channel_name": channel["name_en"], "branch_name": branch.get("name_en", "")}
+    return {"id": work.id, "number": record["number"], "total_fils": record["total_fils"], "channel_id": record["channel_id"],
+            "branch_id": record["branch_id"], "channel_name": record["channel_name_en"], "branch_name": record["branch_name_en"]}
 
 
 def invoice_payment_view(invoice, state):

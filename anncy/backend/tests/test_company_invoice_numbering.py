@@ -6,11 +6,16 @@ import json
 
 import pytest
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 from app import core, domain as d
 from app.demo_store import MemoryDB, atomic
 from app.fixtures import seed
+from app.main import app
+from app.routers import operations
 from app.services import ledger as l
+from app.services.invoice_prefixes import available
+from app.services.reporting import KUWAIT
 
 ACTOR = {"id": "company-numbering-test", "role": "employee", "active": True, "access_mode": "mvp"}
 
@@ -71,6 +76,47 @@ def test_walk_ins_share_pos_sequence_independently_from_named_companies(db):
     assert issue("keeta", customer=None, key="walk-in-after-named")["number"] == "POS-00005"
     assert db.data["invoice_counters/shared-pos"]["last_value"] == 5
     assert db.data["invoice_counters/customer:green-leaf"]["last_value"] == 1
+
+
+def test_cash_sell_issues_paid_manual_invoices_with_an_independent_prefix(db, monkeypatch):
+    monkeypatch.setattr(operations, "get_db", lambda: db)
+    assert not available(l.Work(db, db.transaction(), "test-prefix", ACTOR), "CS", "another-company")
+    company = issue("store", key="named-before-cash-sell")
+    before = deepcopy(db.data)
+    app.dependency_overrides[core.current_user] = lambda: ACTOR
+    try:
+        with TestClient(app) as client:
+            path = "/invoices/cash-sell"
+            payload = {"description": "  Box of flowers  ", "amount_fils": 12735}
+            headers = {"Idempotency-Key": "cash-sell-first"}
+            assert client.post(path, json={**payload, "amount_fils": 0}, headers=headers).status_code == 422
+            assert client.post(path, json={**payload, "description": "  "}, headers=headers).status_code == 422
+            assert db.data == before
+            issued = client.post(path, json=payload, headers=headers)
+            assert issued.status_code == 201, issued.text
+            saved = issued.json()
+            assert saved["number"] == "CS#01" and saved["total_fils"] == 12735
+            assert client.post(path, json=payload, headers=headers).json() == saved
+            assert client.post(path, json={**payload, "amount_fils": 15800}, headers=headers).status_code == 409
+
+            detail = client.get(f"/invoices/{saved['id']}").json()
+            assert detail["cash_sell"] and detail["customer_name_en"] == "Cash Sell"
+            assert detail["payment_method"] == "cash" and detail["customer_id"] is None and detail["branch_id"] is None
+            assert detail["lines"][0]["name_en"] == "Box of flowers"
+            assert client.post(f"/invoices/{saved['id']}/cancel", json={"reason": "Voided checkout"},
+                               headers={"Idempotency-Key": "cash-sell-cancel-first"}).status_code == 200
+            second = client.post(path, json={**payload, "description": "Another sale"},
+                                 headers={"Idempotency-Key": "cash-sell-second"}).json()
+            assert second["number"] == "CS#02" and company["number"] == "TGL#01"
+            today = datetime.now(KUWAIT).date().isoformat()
+            journal = client.get("/invoices", params={"start": today, "end": today}).json()["items"]
+            assert {row["number"] for row in journal if row.get("cash_sell")} == {"CS#01", "CS#02"}
+    finally:
+        app.dependency_overrides.pop(core.current_user, None)
+    assert db.data["invoice_counters/customer:green-leaf"]["last_value"] == 1
+    for collection in ("customer_account_balances", "inventory_balances", "inventory_moves"):
+        assert {key: row for key, row in db.data.items() if key.startswith(collection + "/")} == {
+            key: row for key, row in before.items() if key.startswith(collection + "/")}
 
 
 def test_wholesale_still_requires_a_company_without_consuming_a_number(db):

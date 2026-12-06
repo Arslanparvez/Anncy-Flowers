@@ -58,6 +58,11 @@ class Sale(InvoicePricing):
         return self
 
 
+class CashSell(Input):
+    description: str = Field(min_length=1, max_length=500)
+    amount_fils: Annotated[StrictInt, Field(gt=0, le=1_000_000_000)]
+
+
 class InvoiceEdit(Input):
     expected_revision: Annotated[StrictInt, Field(ge=0)]
     branch_id: Id | None

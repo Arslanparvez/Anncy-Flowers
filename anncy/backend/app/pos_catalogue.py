@@ -9,6 +9,8 @@ discount; only the listed unit prices apply unless a discount is entered manuall
 from copy import deepcopy
 
 CHANNEL_ID = "anncy"
+CASH_SELL_PREFIX = "CS"
+CASH_SELL_OWNER = "register/cash-sell"
 CATALOGUE_COLLECTION = "pos_company_catalogues"
 COMPANY = {"id": CHANNEL_ID, "name_en": "Anncy Flowers", "name_ar": "أنسي للزهور"}
 
