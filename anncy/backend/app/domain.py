@@ -61,6 +61,7 @@ class Sale(InvoicePricing):
 class CashSell(Input):
     description: str = Field(min_length=1, max_length=500)
     amount_fils: Annotated[StrictInt, Field(gt=0, le=1_000_000_000)]
+    photo_file_id: Id | None = None
 
 
 class InvoiceEdit(Input):

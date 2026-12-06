@@ -28,7 +28,7 @@ interface InvoiceConfirmation {
   <div class="invoice-heading-actions">
     @if(invoice()){
       @if(invoice().editable&&!editing()){<button type="button" class="ghost" [disabled]="loading()||busy()||correctionLocked()||!!deletePending()" (click)="startEdit()">{{i.text('Edit invoice','تعديل الفاتورة')}}</button>}
-      <button class="primary invoice-print" [disabled]="loading()||correctionLocked()||editing()||!!deletePending()" (click)="print()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3h10v5M7 17H4V9h16v8h-3M7 14h10v7H7zM17 11h.01"/></svg>{{i.text('Print / Save as PDF','طباعة / حفظ PDF')}}</button>
+      <button class="primary invoice-print" [disabled]="loading()||cashPhotoLoading()||correctionLocked()||editing()||!!deletePending()" (click)="print()"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8V3h10v5M7 17H4V9h16v8h-3M7 14h10v7H7zM17 11h.01"/></svg>{{i.text('Print / Save as PDF','طباعة / حفظ PDF')}}</button>
     }
     @else if(!detailId()){<a class="invoice-new-sale" routerLink="/pos"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>{{i.text('New sale','بيع جديد')}}</a>}
   </div>
@@ -62,7 +62,16 @@ interface InvoiceConfirmation {
     </div>
     @if(inv.cash_sell){
       <div class="table-scroll"><table class="invoice-line-table"><thead><tr><th>{{i.text('Description','الوصف')}}</th><th>{{i.text('Amount','المبلغ')}}</th></tr></thead><tbody>
-        @for(line of inv.lines;track line.product_id){<tr><td dir="auto" style="overflow-wrap:anywhere">{{i.name(line)}}</td><td><bdi>{{i.amount(line.total_fils)}}</bdi></td></tr>}
+        @for(line of inv.lines;track line.product_id){<tr><td dir="auto" style="overflow-wrap:anywhere">
+          {{i.name(line)}}
+          @if(cashPhotoUrl();as url){
+            <img [src]="url" [alt]="i.text('Product photo','صورة المنتج')" style="display:block;max-width:min(160px,100%);max-height:128px;margin-top:10px" (load)="finishCashPhoto(url,true)" (error)="finishCashPhoto(url,false)">
+          }
+          @if(cashPhotoLoading()){<small class="block muted no-print" role="status">{{i.text('Loading product photo…','جار تحميل صورة المنتج…')}}</small>}
+          @if(cashPhotoError()){
+            <div class="no-print"><small class="block" role="status">{{cashPhotoError()}}</small><button type="button" class="ghost" (click)="loadCashPhoto()">{{i.text('Retry photo','إعادة تحميل الصورة')}}</button></div>
+          }
+        </td><td><bdi>{{i.amount(line.total_fils)}}</bdi></td></tr>}
       </tbody></table></div>
     }@else{
       <div class="table-scroll"><table class="invoice-line-table"><thead><tr><th>{{i.text('Product','المنتج')}}</th><th>{{i.text('Quantity','الكمية')}}</th><th>{{i.text('Unit price','سعر الوحدة')}}</th><th>{{i.text('Discount','الخصم')}}</th><th>{{i.text('Total','الإجمالي')}}</th></tr></thead><tbody>@for(line of inv.lines;track line.product_id){<tr><td><b>{{i.name(line)}}</b><small class="block"><bdi>{{line.barcode}}</bdi></small></td><td><bdi>{{qty(line.qty_milli)}}</bdi></td><td><bdi>{{i.amount(line.unit_price_fils)}}</bdi></td><td><bdi>{{i.amount(line.discount_fils)}}</bdi></td><td><bdi>{{i.amount(line.total_fils)}}</bdi></td></tr>}</tbody></table></div>
@@ -151,6 +160,10 @@ export class Invoices {
   readonly correctionSaving=signal(false);readonly correctionNotice=signal('');
   readonly editing = signal(false);
   readonly editNotice = signal('');
+  readonly cashPhotoUrl = signal('');
+  readonly cashPhotoLoading = signal(false);
+  readonly cashPhotoError = signal('');
+  private cashPhotoRequest = 0;
   readonly invoiceAction = signal<InvoiceConfirmation | null>(null);
   private readonly router = inject(Router);
   private readonly changeDetector = inject(ChangeDetectorRef);
@@ -176,7 +189,38 @@ export class Invoices {
     this.route.paramMap.subscribe(()=>void this.load());
   }
   payment(value:string){return value==='on_account'?this.i.text('Unpaid / payment pending','غير مدفوع / بانتظار الدفع'):value==='cash'?this.i.text('Cash · received','نقداً · مستلم'):value==='cheque'?this.i.text('Cheque · received','شيك · مستلم'):value==='bank_transfer'?this.i.text('Bank transfer · received','تحويل بنكي · مستلم'):this.i.text('Not recorded','غير مسجل');}
-  print(){if(this.invoice()&&!this.loading()&&!this.correctionLocked()&&!this.editing()&&!this.deletePending())window.print();}
+  print(){if(this.invoice()&&!this.loading()&&!this.cashPhotoLoading()&&!this.correctionLocked()&&!this.editing()&&!this.deletePending())window.print();}
+
+  async loadCashPhoto(){
+    const invoice=this.invoice();
+    if(!invoice?.cash_sell_photo_file_id||this.cashPhotoLoading())return;
+    const request=++this.cashPhotoRequest;
+    this.cashPhotoLoading.set(true);
+    this.cashPhotoError.set('');
+    try{
+      const photo=await firstValueFrom(this.api.get<{download_url:string}>(
+        `invoices/${encodeURIComponent(invoice.id)}/cash-sell-photo/download-url`,
+      ).pipe(timeout(20000)));
+      if(request!==this.cashPhotoRequest)return;
+      this.cashPhotoUrl.set(photo.download_url);
+      setTimeout(()=>{
+        if(request===this.cashPhotoRequest&&this.cashPhotoLoading())this.finishCashPhoto(photo.download_url,false);
+      },20000);
+    }catch(error){
+      if(request!==this.cashPhotoRequest)return;
+      this.cashPhotoLoading.set(false);
+      this.cashPhotoError.set(apiError(error,this.i.text('Could not load the product photo.','تعذر تحميل صورة المنتج.')));
+    }
+  }
+
+  finishCashPhoto(url:string,loaded:boolean){
+    if(url!==this.cashPhotoUrl())return;
+    this.cashPhotoLoading.set(false);
+    if(!loaded){
+      this.cashPhotoUrl.set('');
+      this.cashPhotoError.set(this.i.text('Could not load the product photo.','تعذر تحميل صورة المنتج.'));
+    }
+  }
   startEdit() {
     if (!this.invoice()?.editable || this.loading() || this.busy() || this.correctionLocked() || this.deletePending()) return;
     this.error.set('');
@@ -202,9 +246,16 @@ export class Invoices {
       this.error.set(this.i.text('Choose a valid date range of at most 366 days.','اختر فترة زمنية صحيحة لا تتجاوز ٣٦٦ يوماً.'));return;
     }
     const request=++this.request;this.error.set('');this.loading.set(true);this.invoice.set(null);
+    this.cashPhotoRequest++;
+    this.cashPhotoUrl.set('');this.cashPhotoLoading.set(false);this.cashPhotoError.set('');
     if(!id&&!more){this.rows.set([]);this.cursor.set(null);this.hasLoaded.set(false);this.appliedRange.set(null);}
     try{
-      if(id){const invoice=await firstValueFrom(this.api.get<any>(`invoices/${encodeURIComponent(id)}`));if(request===this.request)this.invoice.set(invoice);}
+      if(id){
+        const invoice=await firstValueFrom(this.api.get<any>(`invoices/${encodeURIComponent(id)}`));
+        if(request!==this.request)return;
+        this.invoice.set(invoice);
+        if(invoice.cash_sell_photo_file_id)void this.loadCashPhoto();
+      }
       else if(range){
         const params=new URLSearchParams({start:range.start,end:range.end,limit:'100',newest_first:'true'});if(more&&this.cursor())params.set('after',this.cursor()!);
         const result=await firstValueFrom(this.api.get<any>(`invoices?${params.toString()}`));if(request!==this.request)return;

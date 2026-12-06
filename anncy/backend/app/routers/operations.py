@@ -50,20 +50,36 @@ def document(collection, ident):
     return {"id": snapshot.id, **snapshot.to_dict()}
 
 
-@router.get("/invoices/{invoice_id}")
-def invoice_detail(invoice_id: d.Id, user=Depends(current_user)):
+def _visible_invoice(invoice_id, user):
     invoice = document("invoices", invoice_id)
     if not l.can_use(user, invoice["channel_id"], invoice["branch_id"]):
         raise HTTPException(403, "No access to invoice")
     state = document("invoice_state", invoice_id) if invoice.get("schema_version") == 2 else {}
     if state.get("deleted"):
         raise HTTPException(404, "Invoice has been deleted")
+    return invoice, state
+
+
+@router.get("/invoices/{invoice_id}")
+def invoice_detail(invoice_id: d.Id, user=Depends(current_user)):
+    invoice, state = _visible_invoice(invoice_id, user)
     proof = get_db().collection("invoice_receipts").document(invoice_id).get()
     return {**invoice, **l.invoice_payment_view(invoice, state), "state": state,
             **edit_permissions(invoice, state),
             "deletable": is_admin(user) and l.can_delete_invoice(invoice, state),
             "receipt_proof": proof.to_dict() if proof.exists else None,
             "status": "cancelled" if state.get("cancelled") else invoice.get("status", "active")}
+
+
+@router.get("/invoices/{invoice_id}/cash-sell-photo/download-url")
+def cash_sell_photo_download(invoice_id: d.Id, user=Depends(current_user)):
+    from ..integrations.storage import create_download
+
+    invoice, _ = _visible_invoice(invoice_id, user)
+    photo_id = invoice.get("cash_sell_photo_file_id")
+    if not invoice.get("cash_sell") or not photo_id:
+        raise HTTPException(404, "No product photo is attached to this invoice")
+    return create_download(photo_id, user, cash_sell_invoice_id=invoice_id)
 
 
 @router.post("/invoices/{invoice_id}/edit")

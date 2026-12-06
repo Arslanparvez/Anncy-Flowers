@@ -14,7 +14,8 @@ class PresignRequest(BaseModel):
     file_name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
     content_type: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
     size_bytes: int = Field(gt=0, le=100 * 1024 * 1024)
-    purpose: Literal["product_image", "invoice_pdf", "invoice_receipt_proof", "goods_return_receipt", "expense_receipt", "payment_receipt", "purchase_attachment", "business_document"]
+    purpose: Literal["product_image", "invoice_pdf", "invoice_receipt_proof", "cash_sell_photo", "goods_return_receipt",
+                     "expense_receipt", "payment_receipt", "purchase_attachment", "business_document"]
 
 
 @router.post("/presign", status_code=status.HTTP_201_CREATED)

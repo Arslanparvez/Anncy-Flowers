@@ -17,6 +17,7 @@ from ..services import ledger
 
 _ALLOWED_TYPES = {
     "invoice_receipt_proof": {"image/jpeg", "image/png", "image/webp"},
+    "cash_sell_photo": {"image/jpeg", "image/png", "image/webp"},
     "goods_return_receipt": {"application/pdf", "image/jpeg", "image/png", "image/webp"},
     "product_image": {"image/jpeg", "image/png", "image/webp"},
     "invoice_pdf": {"application/pdf"},
@@ -141,6 +142,7 @@ def create_download(
     allow_linked_product_image: bool = False,
     allow_linked_invoice_proof: bool = False,
     return_receipt_group_id: str | None = None,
+    cash_sell_invoice_id: str | None = None,
 ) -> dict[str, Any]:
     snapshot = get_db().collection("file_metadata").document(file_id).get()
     if not snapshot.exists:
@@ -154,17 +156,19 @@ def create_download(
     if linked_return_receipt and (record.get("purpose") != "goods_return_receipt"
                                   or record.get("return_group_id") != return_receipt_group_id):
         raise HTTPException(404, "Return receipt not found")
+    linked_cash_photo = cash_sell_invoice_id is not None
+    if linked_cash_photo and (record.get("purpose") != "cash_sell_photo" or record.get("invoice_id") != cash_sell_invoice_id):
+        raise HTTPException(404, "Product photo not found")
     if (record.get("uploaded_by") != actor["id"]
             and actor.get("role") not in ("owner", "accountant")
-            and not linked_product_image and not linked_invoice_proof and not linked_return_receipt):
-        # Product-image access is permitted only after the products router has
-        # verified that this ready file is linked to an in-scope product.
+            and not (linked_product_image or linked_invoice_proof or linked_return_receipt or linked_cash_photo)):
         raise HTTPException(status_code=403, detail="Not authorized to download this file")
+    inline = linked_invoice_proof or linked_return_receipt or linked_cash_photo or record.get("purpose") == "product_image"
     try:
         url = get_r2_client().generate_presigned_url(
             "get_object",
             Params={"Bucket": record["bucket"], "Key": record["object_key"],
-                    "ResponseContentDisposition": 'inline' if linked_invoice_proof or linked_return_receipt or record.get("purpose") == "product_image" else 'attachment'},
+                    "ResponseContentDisposition": "inline" if inline else "attachment"},
             ExpiresIn=settings.r2_presign_ttl_seconds,
         )
     except (BotoCoreError, ClientError) as exc:

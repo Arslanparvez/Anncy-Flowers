@@ -26,8 +26,12 @@ export class Pos {
   readonly error=signal('');readonly catalogueError=signal('');readonly notice=signal('');readonly loading=signal(false);readonly saving=signal(false);
   readonly receipt=signal<(IssuedInvoice&{payment_method:string})|null>(null);
   readonly cashMode=signal(false);
+  readonly cashPhoto=signal<File|null>(null);
+  readonly cashPhotoError=signal('');
+  readonly uploadingCashPhoto=signal(false);
   cashDescription='';
   cashAmount:number|null=null;
+  private uploadedCashPhotoId:string|null=null;
   readonly validQuantity=isWholeSaleQuantity;
   readonly invalidQuantity=computed(()=>this.cart().some(line=>!this.validQuantity(line.qty)));
   readonly uncertain=signal(false);readonly locked=computed(()=>this.saving()||this.uncertain());
@@ -96,12 +100,43 @@ export class Pos {
     try{return scaled(this.cashAmount);}catch{return 0;}
   }
 
-  private cashSellBody(){
+  chooseCashPhoto(event:Event){
+    const input=event.target as HTMLInputElement;
+    const file=input.files?.[0];
+    input.value='';
+    if(this.locked()||!file)return;
+    this.clearCashPhoto();
+    if(!['image/jpeg','image/png','image/webp'].includes(file.type)||!file.size||file.size>10*1024*1024){
+      this.cashPhotoError.set(this.i.text('Choose a JPG, PNG or WebP photo up to 10 MB.','اختر صورة JPG أو PNG أو WebP بحجم لا يتجاوز 10 ميجابايت.'));
+      return;
+    }
+    this.cashPhoto.set(file);
+  }
+
+  clearCashPhoto(){
+    this.cashPhoto.set(null);
+    this.uploadedCashPhotoId=null;
+    this.cashPhotoError.set('');
+  }
+
+  private async cashSellBody(){
     const description=this.cashDescription.trim();
     if(!description)throw new Error(this.i.text('Enter a description for the cash sale.','أدخل وصفاً للبيع النقدي.'));
     const amount=this.cashAmountFils();
     if(!amount)throw new Error(this.i.text('Enter a positive amount with up to three decimal places.','أدخل مبلغاً موجباً بثلاث منازل عشرية كحد أقصى.'));
-    return {description,amount_fils:amount};
+    const file=this.cashPhoto();
+    if(file&&!this.uploadedCashPhotoId){
+      this.uploadingCashPhoto.set(true);
+      this.cashPhotoError.set('');
+      try{
+        this.uploadedCashPhotoId=await firstValueFrom(this.api.upload(file,'cash_sell_photo').pipe(timeout(60000)));
+      }catch(error){
+        const detail=(error as {error?:{detail?:unknown}})?.error?.detail;
+        this.cashPhotoError.set(typeof detail==='string'?detail:this.i.text('Could not upload the product photo. Retry or remove it.','تعذر رفع صورة المنتج. أعد المحاولة أو أزلها.'));
+        return null;
+      }finally{this.uploadingCashPhoto.set(false);}
+    }
+    return {description,amount_fils:amount,...(this.uploadedCashPhotoId?{photo_file_id:this.uploadedCashPhotoId}:{})};
   }
 
   private companySaleBody(){
@@ -124,13 +159,15 @@ export class Pos {
     this.error.set('');this.notice.set('');this.receipt.set(null);this.saving.set(true);
     try{
       if(!this.pending){
-        this.pending={path:cash?'invoices/cash-sell':'invoices',body:cash?this.cashSellBody():this.companySaleBody(),
+        const body=cash?await this.cashSellBody():this.companySaleBody();
+        if(!body)return;
+        this.pending={path:cash?'invoices/cash-sell':'invoices',body,
           paymentMethod:cash?'cash':this.payment,key:crypto.randomUUID()};
       }
       const original=this.pending;
       const receipt=await firstValueFrom(this.api.post<IssuedInvoice>(original.path,original.body,original.key).pipe(timeout(20000)));
       this.pending=null;this.uncertain.set(false);this.receipt.set({...receipt,payment_method:original.paymentMethod});
-      if(cash){this.cashDescription='';this.cashAmount=null;}
+      if(cash){this.cashDescription='';this.cashAmount=null;this.clearCashPhoto();}
       else{this.cart.set([]);this.externalRef='';this.poNumber='';this.payment='on_account';this.paymentStatus='unpaid';}
       this.notice.set(this.i.text('Sale saved.','تم حفظ البيع.'));
     }catch(error:any){

@@ -149,6 +149,53 @@ def test_authenticated_upload_confirm_link_and_reload_flow(db, monkeypatch):
         assert client.post(path, json=body, headers=headers).status_code in {401, 403}
 
 
+def test_cash_sell_photo_upload_is_optional_and_private_to_the_linked_invoice(db, monkeypatch):
+    content = b"\xff\xd8\xff\xe0cash-product-photo"
+    r2 = Mock()
+    r2.generate_presigned_url.return_value = "https://private.invalid/cash-photo"
+    r2.head_object.return_value = {"ContentLength": len(content), "ContentType": "image/jpeg"}
+    r2.get_object.return_value = {"Body": BytesIO(content)}
+    monkeypatch.setattr(storage, "get_r2_client", lambda: r2)
+    actor = ACTOR
+    app.dependency_overrides[core.current_user] = lambda: actor
+    try:
+        with TestClient(app) as client:
+            route = "/invoices/cash-sell"
+            body = {"description": "Walk-in bouquet", "amount_fils": 5230}
+            first = client.post(route, json=body, headers={"Idempotency-Key": "cash-without-photo"})
+            assert first.status_code == 201
+            r2.generate_presigned_url.assert_not_called()
+            assert client.get(f"/invoices/{first.json()['id']}/cash-sell-photo/download-url").status_code == 404
+            upload = client.post("/uploads/presign", json={"file_name": "bouquet.jpg", "content_type": "image/jpeg",
+                "size_bytes": len(content), "purpose": "cash_sell_photo"})
+            assert upload.status_code == 201, upload.text
+            file_id = upload.json()["file_id"]
+            body["photo_file_id"] = file_id
+            key = {"Idempotency-Key": "cash-with-photo"}
+            assert client.post(route, json=body, headers=key).status_code == 422
+            assert client.post(f"/uploads/{file_id}/complete").status_code == 200
+            issued = client.post(route, json=body, headers=key)
+            assert issued.status_code == 201, issued.text
+            assert client.post(route, json=body, headers=key).json() == issued.json()
+            assert client.post(route, json=body, headers={"Idempotency-Key": "cash-reused-photo"}).status_code == 409
+            invoice = issued.json()
+            assert invoice["number"] == "CS#02" and invoice["total_fils"] == 5230
+            detail = f"/invoices/{invoice['id']}"
+            linked_photo = detail + "/cash-sell-photo/download-url"
+            assert client.get(detail).json()["cash_sell_photo_file_id"] == file_id
+            actor = {**ACTOR, "id": "authorized-colleague"}
+            assert client.get(f"/uploads/{file_id}/download-url").status_code == 403
+            assert client.get(linked_photo).json()["download_url"] == "https://private.invalid/cash-photo"
+            assert r2.generate_presigned_url.call_args.kwargs["Params"]["ResponseContentDisposition"] == "inline"
+            actor = {"id": "outsider", "role": "employee", "channel_ids": ["another-channel"]}
+            assert client.get(linked_photo).status_code == 403
+            actor = ACTOR
+            db.collection("invoice_state").document(invoice["id"]).update({"deleted": True})
+            assert client.get(linked_photo).status_code == 404
+    finally:
+        app.dependency_overrides.pop(core.current_user, None)
+
+
 @pytest.mark.parametrize("language", ["en", "ar"])
 def test_soa_pdf_download_has_unicode_fonts_attachment_name_and_unchanged_balance(db, language):
     sale()

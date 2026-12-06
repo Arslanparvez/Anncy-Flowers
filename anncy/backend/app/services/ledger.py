@@ -125,6 +125,8 @@ def execute(action: str, body: d.Input, actor: dict, idempotency_key: str, callb
     payload = body.model_dump(mode="json")
     if isinstance(body, d.CustomerPayment) and payload.get("receipt_file_id") is None:
         payload.pop("receipt_file_id", None)
+    if isinstance(body, d.CashSell) and payload.get("photo_file_id") is None:
+        payload.pop("photo_file_id", None)
     # Preserve pre-SOA request hashes for queued sales retried after an upgrade.
     # Optional new fields only affect the request when a value was supplied.
     if isinstance(body, d.Sale) and body.po_number is None:
@@ -315,6 +317,15 @@ def cash_sell(work: Work, body: d.CashSell):
     company = pos_catalogue.COMPANY
     if not can_use(work.actor, company["id"]):
         raise HTTPException(403, "No access to the Cash Sell register")
+    if body.photo_file_id:
+        photo = work.read("file_metadata", body.photo_file_id, required=False) or {}
+        if (photo.get("status") != "ready" or photo.get("purpose") != "cash_sell_photo"
+                or photo.get("uploaded_by") != work.actor["id"]
+                or photo.get("content_type") not in {"image/jpeg", "image/png", "image/webp"}):
+            raise HTTPException(422, "Use your completed upload of a Cash Sell product photo")
+        if photo.get("invoice_id"):
+            raise HTTPException(409, "This product photo is already attached to an invoice")
+        work.put("file_metadata", body.photo_file_id, {**photo, "invoice_id": work.id})
     prefix = reserve(work, pos_catalogue.CASH_SELL_OWNER, "Cash Sell", pos_catalogue.CASH_SELL_PREFIX, None)
     counter_id = "cash-sell"
     counter = work.read("invoice_counters", counter_id, required=False) or {}
@@ -336,6 +347,8 @@ def cash_sell(work: Work, body: d.CashSell):
         "discount_type": "none", "cost_fils": 0, "commission_fils": 0, "payment_method": "cash",
         "po_number": None, "external_ref": None, "local_ref": None, "tax_enabled": False,
     }
+    if body.photo_file_id:
+        record["cash_sell_photo_file_id"] = body.photo_file_id
     return _write_invoice(work, record, counter_id)
 
 
