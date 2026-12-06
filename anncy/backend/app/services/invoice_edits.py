@@ -1,10 +1,13 @@
 """Apply audited corrections to invoices from the current register."""
+from datetime import datetime, timezone
+
 from fastapi import HTTPException
 
 from .. import domain as d, pos_catalogue
 from ..core import can_use
 from . import ledger
 from .customer_branches import COLLECTION as BRANCHES
+from .reporting import KUWAIT
 
 
 def edit_permissions(invoice, state):
@@ -27,6 +30,35 @@ def _branch_fields(work, invoice, branch_id):
         raise HTTPException(422, "Select an active branch belonging to this customer")
     return {"branch_id": branch_id, "branch_name_en": (branch or {}).get("name_en", ""),
             "branch_name_ar": (branch or {}).get("name_ar", "")}
+
+
+def _date_fields(work, invoice_id, invoice, state, selected_date):
+    if selected_date is None:
+        return {}
+    created_at = invoice.get("created_at")
+    if not isinstance(created_at, datetime):
+        raise HTTPException(409, "Invoice has no valid timestamp; review it before changing the date")
+    local = (created_at if created_at.tzinfo else created_at.replace(tzinfo=timezone.utc)).astimezone(KUWAIT)
+    if selected_date == local.date():
+        return {}
+    if selected_date > work.now.astimezone(KUWAIT).date():
+        raise HTTPException(422, "Invoice date cannot be in the future")
+    if selected_date > local.date():
+        correction = state.get("payment_correction")
+        if correction and selected_date > correction["created_at"].astimezone(KUWAIT).date():
+            raise HTTPException(422, "Invoice date cannot be after its payment correction")
+        if state.get("returned"):
+            query = work.db.collection("returns").where("invoice_id", "==", invoice_id)
+            for snapshot in work.tx.get(query):
+                record = snapshot.to_dict()
+                return_date = record.get("date") or record["created_at"].astimezone(KUWAIT).date().isoformat()
+                if selected_date.isoformat() > return_date:
+                    raise HTTPException(422, "Invoice date cannot be after a linked goods return")
+    try:
+        stamp = datetime.combine(selected_date, local.time(), KUWAIT).astimezone(timezone.utc)
+    except OverflowError as exc:
+        raise HTTPException(422, "Invoice date is outside the supported range") from exc
+    return {"created_at": stamp, "original_created_at": invoice.get("original_created_at", created_at)}
 
 
 def _pricing_fields(work, invoice, pricing):
@@ -72,7 +104,8 @@ def edit_invoice(invoice_id):
         revision = invoice.get("revision", 0)
         if revision != body.expected_revision:
             raise HTTPException(409, "This invoice has changed. Reload it before editing again.")
-        changes = {**_branch_fields(work, invoice, body.branch_id), "po_number": body.po_number or None,
+        changes = {**_branch_fields(work, invoice, body.branch_id),
+                   **_date_fields(work, invoice_id, invoice, state, body.invoice_date), "po_number": body.po_number or None,
                    "external_ref": body.external_ref or None}
         if body.pricing is not None:
             if not permissions["pricing_editable"]:

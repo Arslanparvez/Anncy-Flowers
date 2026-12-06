@@ -31,6 +31,6 @@ export function ratio(numerator: number, denominator: number, multiplier = 1): n
   return result;
 }
 
-export function businessDate(): string {
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuwait', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+export function businessDate(value = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kuwait', year: 'numeric', month: '2-digit', day: '2-digit' }).format(value);
 }

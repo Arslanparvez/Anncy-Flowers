@@ -127,6 +127,8 @@ def execute(action: str, body: d.Input, actor: dict, idempotency_key: str, callb
         payload.pop("receipt_file_id", None)
     if isinstance(body, d.CashSell) and payload.get("photo_file_id") is None:
         payload.pop("photo_file_id", None)
+    if isinstance(body, d.InvoiceEdit) and body.invoice_date is None:
+        payload.pop("invoice_date", None)
     # Preserve pre-SOA request hashes for queued sales retried after an upgrade.
     # Optional new fields only affect the request when a value was supplied.
     if isinstance(body, d.Sale) and body.po_number is None:

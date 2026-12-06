@@ -4,7 +4,7 @@ import { firstValueFrom, timeout } from 'rxjs';
 import { Api } from '../core/api.service';
 import { apiError } from '../core/api-error';
 import { I18n } from '../core/i18n.service';
-import { fils, isWholeSaleQuantity, ratio, scaled } from '../core/money';
+import { businessDate, fils, isWholeSaleQuantity, ratio, scaled } from '../core/money';
 
 interface Named { id: string; name_en: string; name_ar?: string }
 interface Product extends Named { sale_price_fils: number }
@@ -18,6 +18,7 @@ interface InvoiceLine {
 interface Invoice {
   id: string;
   number: string;
+  created_at: string;
   customer_id: string;
   branch_id?: string | null;
   branch_name_en?: string;
@@ -42,6 +43,7 @@ interface Pricing {
 }
 interface EditBody {
   expected_revision: number;
+  invoice_date?: string;
   branch_id: string | null;
   po_number: string | null;
   external_ref: string | null;
@@ -67,9 +69,12 @@ export class InvoiceEditor implements OnInit {
   readonly error = signal('');
   readonly products = signal<Product[]>([]);
   readonly branches = signal<Named[]>([]);
+  readonly today = businessDate();
   pending: { key: string; body: EditBody } | null = null;
   lines: DraftLine[] = [];
   productId = '';
+  invoiceDate = '';
+  private initialDate = '';
   branchId = '';
   poNumber = '';
   externalRef = '';
@@ -79,6 +84,8 @@ export class InvoiceEditor implements OnInit {
 
   ngOnInit() {
     const invoice = this.invoice();
+    this.initialDate = businessDate(new Date(invoice.created_at));
+    this.invoiceDate = this.initialDate;
     this.branchId = invoice.branch_id ?? '';
     this.poNumber = invoice.po_number ?? '';
     this.externalRef = invoice.external_ref ?? '';
@@ -160,7 +167,8 @@ export class InvoiceEditor implements OnInit {
   hasChanges(pricing: Pricing | null) {
     const invoice = this.invoice();
     return this.branchId !== (invoice.branch_id ?? '') || this.poNumber.trim() !== (invoice.po_number ?? '')
-      || this.externalRef.trim() !== (invoice.external_ref ?? '') || !!(pricing && this.pricingChanged(pricing));
+      || this.externalRef.trim() !== (invoice.external_ref ?? '') || this.invoiceDate !== this.initialDate
+      || !!(pricing && this.pricingChanged(pricing));
   }
 
   async save() {
@@ -168,9 +176,10 @@ export class InvoiceEditor implements OnInit {
     const invoice = this.invoice();
     const pricing = invoice.pricing_editable ? this.pricing() : null;
     if (!this.pending) {
-      if ((invoice.pricing_editable && !pricing) || !this.hasChanges(pricing) || this.reason.trim().length < 3) return;
+      if (!this.invoiceDate || (invoice.pricing_editable && !pricing) || !this.hasChanges(pricing) || this.reason.trim().length < 3) return;
       this.pending = { key: crypto.randomUUID(), body: {
         expected_revision: invoice.revision ?? 0, branch_id: this.branchId || null,
+        invoice_date: this.invoiceDate === this.initialDate ? undefined : this.invoiceDate,
         po_number: this.poNumber.trim() || null, external_ref: this.externalRef.trim() || null,
         pricing: pricing && this.pricingChanged(pricing) ? pricing : null, reason: this.reason.trim(),
       } };

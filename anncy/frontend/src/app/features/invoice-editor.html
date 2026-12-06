@@ -1,7 +1,7 @@
 <section class="report-panel invoice-editor no-print" aria-labelledby="invoice-edit-title">
   <h2 id="invoice-edit-title">{{ i.text('Edit invoice', 'تعديل الفاتورة') }} <bdi>{{ invoice().number }}</bdi></h2>
   @if (!invoice().pricing_editable) {
-    <p class="muted">{{ i.text('You can update the branch and references. Product and discount edits are available for unpaid invoices without returns or payment corrections.', 'يمكنك تعديل الفرع والمراجع. يتاح تعديل المنتجات والخصومات للفواتير غير المدفوعة التي لا تتضمن مرتجعات أو تصحيحات دفع.') }}</p>
+    <p class="muted">{{ i.text('You can update the date, branch and references. Product and discount edits are available for unpaid invoices without returns or payment corrections.', 'يمكنك تعديل التاريخ والفرع والمراجع. يتاح تعديل المنتجات والخصومات للفواتير غير المدفوعة التي لا تتضمن مرتجعات أو تصحيحات دفع.') }}</p>
   }
   @if (error()) { <p class="report-error" role="alert">{{ error() }}</p> }
   @if (optionsError()) {
@@ -13,6 +13,9 @@
   <form #editForm="ngForm" (ngSubmit)="(pending || editForm.valid) && save()">
     <fieldset [disabled]="saving() || !!pending">
       <div class="edit-fields">
+        <label>{{ i.text('Invoice date', 'تاريخ الفاتورة') }}
+          <input type="date" name="edit-invoice-date" [(ngModel)]="invoiceDate" [max]="today" required>
+        </label>
         <label>{{ i.text('Branch', 'الفرع') }}
           <select name="edit-branch" [(ngModel)]="branchId" [disabled]="loading()">
             <option value="">{{ i.text('No branch', 'بدون فرع') }}</option>

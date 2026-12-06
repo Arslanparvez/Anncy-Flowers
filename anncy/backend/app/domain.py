@@ -85,6 +85,7 @@ class CashSell(Input):
 
 class InvoiceEdit(Input):
     expected_revision: Annotated[StrictInt, Field(ge=0)]
+    invoice_date: Date | None = None
     branch_id: Id | None
     po_number: str | None = Field(max_length=100)
     external_ref: str | None = Field(max_length=120)
