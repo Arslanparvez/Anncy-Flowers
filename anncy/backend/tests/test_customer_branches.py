@@ -113,7 +113,12 @@ def test_customers_without_branches_and_unknown_customers(client, db):
 
 def test_branch_endpoint_requires_authentication(db):
     with TestClient(app) as client:
-        assert client.get("/pos/companies/anncy-trolley/branches").status_code == 401
+        path = "/pos/companies/anncy-trolley/branches"
+        headers = {"Idempotency-Key": "unauthenticated-branch-change"}
+        assert client.get(path).status_code == 401
+        assert client.post(path, json={"name_en": "New"}, headers=headers).status_code == 401
+        assert client.post(f"{path}/trolley-fintas/edit", json={"name_en": "New", "expected_revision": 0},
+                           headers=headers).status_code == 401
 
 
 def test_company_branch_add_rename_and_delete_are_scoped_and_preserve_issued_invoices(client, db):
@@ -121,8 +126,7 @@ def test_company_branch_add_rename_and_delete_are_scoped_and_preserve_issued_inv
     multaa = "/pos/companies/anncy-mutlaa/branches"
     name = {"name_en": "  New  Store  ", "name_ar": "فرع جديد"}
     headers = {"Idempotency-Key": "test-add-branch"}
-    assert client.post(trolley, json=name, headers=headers).status_code == 403
-    app.dependency_overrides[core.current_user] = lambda: {**ACTOR, "role": "accountant"}
+    app.dependency_overrides[core.current_user] = lambda: {**ACTOR, "role": "employee"}
     added = client.post(trolley, json=name, headers=headers)
     assert added.status_code == 201, added.text
     branch = added.json()
@@ -143,9 +147,11 @@ def test_company_branch_add_rename_and_delete_are_scoped_and_preserve_issued_inv
     next_sale = client.post("/invoices", json=sale, headers={"Idempotency-Key": "sale-after-branch-rename"})
     assert next_sale.json()["branch_name"] == "Renamed Store"
     delete_url = f"{trolley}/{ident}/delete"
-    assert client.post(delete_url, json={"expected_revision": 0}, headers={"Idempotency-Key": "stale-branch-delete"}).status_code == 409
     request = {"expected_revision": 1}
     delete_key = {"Idempotency-Key": "normal-branch-delete"}
+    assert client.post(delete_url, json=request, headers=delete_key).status_code == 403
+    app.dependency_overrides[core.current_user] = lambda: {**ACTOR, "role": "accountant"}
+    assert client.post(delete_url, json={"expected_revision": 0}, headers={"Idempotency-Key": "stale-branch-delete"}).status_code == 409
     assert client.post(delete_url, json=request, headers=delete_key).json() == {"id": ident}
     assert client.post(delete_url, json=request, headers=delete_key).json() == {"id": ident}
     assert ident not in {row["id"] for row in client.get(trolley).json()}

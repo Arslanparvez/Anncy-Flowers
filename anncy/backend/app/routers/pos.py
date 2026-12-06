@@ -24,13 +24,13 @@ def company_branches(ident: d.Id, user=Depends(current_user)):
 
 @router.post("/pos/companies/{ident}/branches", status_code=201)
 def add_company_branch(ident: d.Id, body: d.CustomerBranchName, idempotency_key: Key,
-                       user=Depends(core.require_role("admin", "accountant"))):
+                       user=Depends(current_user)):
     return ledger.execute(f"pos.company.branch.add:{ident}", body, user, idempotency_key, branches.add_branch(ident))
 
 
 @router.post("/pos/companies/{ident}/branches/{branch_id}/edit")
 def edit_company_branch(ident: d.Id, branch_id: d.Id, body: d.CustomerBranchEdit, idempotency_key: Key,
-                        user=Depends(core.require_role("admin", "accountant"))):
+                        user=Depends(current_user)):
     return ledger.execute(f"pos.company.branch.edit:{ident}:{branch_id}", body, user, idempotency_key,
                           branches.edit_branch(ident, branch_id))
 

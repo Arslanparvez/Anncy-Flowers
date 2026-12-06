@@ -20,7 +20,7 @@ export class CompanyBranches implements OnInit {
   private readonly api=inject(Api);
   private readonly auth=inject(AuthService);
   private readonly changeDetector=inject(ChangeDetectorRef);
-  readonly canManage=computed(()=>!this.parentBusy()&&['admin','owner','accountant'].includes(this.auth.profile()?.role??''));
+  readonly canDelete=computed(()=>['admin','owner','accountant'].includes(this.auth.profile()?.role??''));
   readonly rows=signal<Branch[]>([]);
   readonly loading=signal(false);
   readonly loadError=signal('');
@@ -48,7 +48,7 @@ export class CompanyBranches implements OnInit {
   }
 
   startDraft(branch:Branch|null){
-    if(!this.canManage()||this.locked())return;
+    if(this.parentBusy()||this.locked())return;
     this.error.set('');
     this.message.set('');
     this.draft.set({branch,name_en:branch?.name_en??'',name_ar:branch?.name_ar??''});
@@ -62,7 +62,7 @@ export class CompanyBranches implements OnInit {
 
   async save(){
     const draft=this.draft();
-    if(!draft||!this.canManage()||this.saving())return;
+    if(!draft||this.parentBusy()||this.saving())return;
     const name_en=draft.name_en.trim(), name_ar=draft.name_ar.trim();
     if(!name_en&&!name_ar)return;
     const branch=draft.branch;
@@ -79,7 +79,7 @@ export class CompanyBranches implements OnInit {
   }
 
   openDelete(dialog:HTMLDialogElement,branch:Branch){
-    if(!this.canManage()||this.locked()||this.draft())return;
+    if(!this.canDelete()||this.parentBusy()||this.locked()||this.draft())return;
     this.error.set('');
     this.message.set('');
     this.deleteTarget.set(branch);
@@ -89,7 +89,7 @@ export class CompanyBranches implements OnInit {
 
   async confirmDelete(dialog:HTMLDialogElement){
     const branch=this.deleteTarget();
-    if(!branch||!this.canManage()||this.saving())return;
+    if(!branch||!this.canDelete()||this.parentBusy()||this.saving())return;
     const result=await this.submit(this.pending()??{path:`${this.path()}/${encodeURIComponent(branch.id)}/delete`,
       body:{expected_revision:branch.revision??0},key:crypto.randomUUID()});
     if(!result)return;

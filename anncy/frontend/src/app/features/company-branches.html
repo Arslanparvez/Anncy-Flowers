@@ -3,9 +3,7 @@
     <h3 id="company-branches-title">{{i.text('Branches','الفروع')}}</h3>
     <div class="branch-actions">
       <button type="button" class="ghost" [disabled]="loading()||locked()||!!draft()" (click)="load()">{{i.text('Refresh','تحديث')}}</button>
-      @if(canManage()){
-        <button type="button" class="primary" [disabled]="loading()||locked()||!!draft()" (click)="startDraft(null)">{{i.text('Add branch','إضافة فرع')}}</button>
-      }
+      <button type="button" class="primary" [disabled]="parentBusy()||loading()||locked()||!!draft()" (click)="startDraft(null)">{{i.text('Add branch','إضافة فرع')}}</button>
     </div>
   </div>
   @if(loadError()){<p class="report-error" role="alert">{{loadError()}}</p>}
@@ -17,7 +15,7 @@
       <label>{{i.text('Arabic branch name','اسم الفرع بالعربية')}}<input name="branch-name-ar" maxlength="120" dir="auto" [(ngModel)]="form.name_ar" [required]="!form.name_en.trim()" [disabled]="locked()"></label>
       <div class="branch-actions">
         <button type="button" class="ghost" [disabled]="locked()" (click)="cancelDraft()">{{i.text('Cancel','إلغاء')}}</button>
-        <button type="submit" class="primary" [disabled]="!canManage()||saving()||(!form.name_en.trim()&&!form.name_ar.trim())">{{saving()?i.text('Saving…','جار الحفظ…'):pending()?i.text('Retry save','إعادة محاولة الحفظ'):i.text('Save branch','حفظ الفرع')}}</button>
+        <button type="submit" class="primary" [disabled]="parentBusy()||saving()||(!form.name_en.trim()&&!form.name_ar.trim())">{{saving()?i.text('Saving…','جار الحفظ…'):pending()?i.text('Retry save','إعادة محاولة الحفظ'):i.text('Save branch','حفظ الفرع')}}</button>
       </div>
     </form>
   }
@@ -27,12 +25,12 @@
       @for(branch of rows();track branch.id){
         <li>
           <div><bdi>{{i.name(branch)}}</bdi>@if(branch.name_ar&&branch.name_ar!==branch.name_en){<small class="block muted" dir="auto">{{i.lang()==='ar'?branch.name_en:branch.name_ar}}</small>}</div>
-          @if(canManage()){
-            <div class="branch-actions">
-              <button type="button" class="ghost" [disabled]="locked()||loading()||!!draft()" [attr.aria-label]="i.text('Edit branch ','تعديل الفرع ')+i.name(branch)" (click)="startDraft(branch)">{{i.text('Edit','تعديل')}}</button>
-              <button type="button" class="ghost branch-delete" [disabled]="locked()||loading()||!!draft()" [attr.aria-label]="i.text('Delete branch ','حذف الفرع ')+i.name(branch)" (click)="openDelete(branchDelete,branch)">{{i.text('Delete','حذف')}}</button>
-            </div>
-          }
+          <div class="branch-actions">
+            <button type="button" class="ghost" [disabled]="parentBusy()||locked()||loading()||!!draft()" [attr.aria-label]="i.text('Edit branch ','تعديل الفرع ')+i.name(branch)" (click)="startDraft(branch)">{{i.text('Edit','تعديل')}}</button>
+            @if(canDelete()){
+              <button type="button" class="ghost branch-delete" [disabled]="parentBusy()||locked()||loading()||!!draft()" [attr.aria-label]="i.text('Delete branch ','حذف الفرع ')+i.name(branch)" (click)="openDelete(branchDelete,branch)">{{i.text('Delete','حذف')}}</button>
+            }
+          </div>
         </li>
       }
     </ul>
@@ -49,7 +47,7 @@
     @if(error()){<div class="report-error" role="alert">{{error()}}</div>}
     <div class="invoice-confirmation-actions">
       <button type="button" class="ghost" autofocus [disabled]="locked()" (click)="branchDelete.close()">{{i.text('Cancel','إلغاء')}}</button>
-      <button type="button" class="danger" [disabled]="saving()" (click)="confirmDelete(branchDelete)">{{saving()?i.text('Deleting…','جار الحذف…'):pending()?i.text('Retry deletion','إعادة محاولة الحذف'):i.text('Delete branch','حذف الفرع')}}</button>
+      <button type="button" class="danger" [disabled]="!canDelete()||parentBusy()||saving()" (click)="confirmDelete(branchDelete)">{{saving()?i.text('Deleting…','جار الحذف…'):pending()?i.text('Retry deletion','إعادة محاولة الحذف'):i.text('Delete branch','حذف الفرع')}}</button>
     </div>
   }
 </dialog>
