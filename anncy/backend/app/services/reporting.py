@@ -30,22 +30,37 @@ def read_sources(collection, start, end, field="created_at"):
     return result
 
 
-def cash_sell_total(db, lower, upper):
+def cash_sell_month_report(db, lower, upper, include_items):
     query = db.collection("invoices").where("created_at", ">=", lower).where("created_at", "<", upper)
-    amounts = {}
-    for snapshot in query.select(["cash_sell", "status", "total_fils"]).stream():
+    query = query.order_by("created_at", direction="DESCENDING").order_by("__name__", direction="DESCENDING")
+    invoices = {}
+    fields = ["cash_sell", "status", "total_fils", "cash_sell_photo_file_id"]
+    for snapshot in query.select(fields).stream():
         invoice = snapshot.to_dict()
         if invoice.get("cash_sell") is True and invoice.get("status", "active") == "active":
-            amounts[snapshot.id] = invoice["total_fils"]
-    if not amounts:
-        return 0
-    states = db.collection("invoice_state")
-    references = [states.document(ident) for ident in amounts]
-    for snapshot in db.get_all(references, field_paths=["cancelled", "deleted"]):
-        state = snapshot.to_dict() or {}
-        if state.get("cancelled") or state.get("deleted"):
-            amounts.pop(snapshot.id)
-    return sum(amounts.values())
+            invoices[snapshot.id] = invoice
+    if invoices:
+        states = db.collection("invoice_state")
+        refs = [states.document(ident) for ident in invoices]
+        for snapshot in db.get_all(refs, field_paths=["cancelled", "deleted"]):
+            state = snapshot.to_dict() or {}
+            if state.get("cancelled") or state.get("deleted"):
+                invoices.pop(snapshot.id)
+
+    report = {}
+    if include_items and invoices:
+        collection = db.collection("invoices")
+        refs = [collection.document(ident) for ident in invoices]
+        lines = {snapshot.id: snapshot.to_dict()["lines"]
+                 for snapshot in db.get_all(refs, field_paths=["lines"]) if snapshot.exists}
+        invoices = {ident: invoice for ident, invoice in invoices.items() if ident in lines}
+        report["invoices"] = [{
+            "id": ident, "has_photo": bool(invoice.get("cash_sell_photo_file_id")),
+            "items": [{"description": line["name_en"], "amount_fils": line["total_fils"]} for line in lines[ident]],
+        } for ident, invoice in invoices.items()]
+    elif include_items:
+        report["invoices"] = []
+    return {**report, "total_fils": sum(invoice["total_fils"] for invoice in invoices.values())}
 
 
 def summarize(invoices, cancellations, returns, expenses, damage):

@@ -186,6 +186,9 @@ def test_cash_sell_photo_upload_is_optional_and_private_to_the_linked_invoice(db
             saved = client.get(detail).json()
             assert saved["cash_sell_photo_file_id"] == file_id and len(saved["lines"]) == 2
             actor = {**ACTOR, "id": "authorized-colleague"}
+            report = client.get(f"{route}/monthly-total", params={"month": TODAY.isoformat()[:7], "include_items": True}).json()
+            photos = {row["id"]: row["has_photo"] for row in report["invoices"]}
+            assert photos == {invoice["id"]: True, first.json()["id"]: False}
             assert client.get(f"/uploads/{file_id}/download-url").status_code == 403
             assert client.get(linked_photo).json()["download_url"] == "https://private.invalid/cash-photo"
             assert r2.generate_presigned_url.call_args.kwargs["Params"]["ResponseContentDisposition"] == "inline"

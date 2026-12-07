@@ -161,6 +161,15 @@ def test_cash_sell_month_totals_use_kuwait_dates_and_ignore_void_invoices(db, mo
             assert client.get(total_url, params={"month": "2025-12"}).json() == {"month": "2025-12", "total_fils": 7425}
             assert client.get(total_url, params={"month": "2026-01"}).json() == {"month": "2026-01", "total_fils": 500}
             assert client.get(total_url, params={"month": "2025-11"}).json() == {"month": "2025-11", "total_fils": 0}
+            report = client.get(total_url, params={"month": "2025-12", "include_items": True}).json()
+            assert report == {"month": "2025-12", "total_fils": 7425, "invoices": [{
+                "id": invoice["id"], "has_photo": False,
+                "items": [{"description": "Bouquet", "amount_fils": 7250}, {"description": "Gift wrap", "amount_fils": 175}],
+            }]}
+            legacy_report = client.get(total_url, params={"month": "2026-01", "include_items": True}).json()
+            assert legacy_report["invoices"] == [{"id": next_month, "has_photo": False,
+                                                  "items": [{"description": "next", "amount_fils": 500}]}]
+            assert client.get(total_url, params={"month": "2025-11", "include_items": True}).json()["invoices"] == []
             assert client.get(total_url, params={"month": "2025-13"}).status_code == 422
             actor = {"id": "unscoped-employee", "role": "employee", "channel_ids": ["store"]}
             assert client.get(total_url).status_code == 403

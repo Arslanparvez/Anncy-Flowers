@@ -1,6 +1,6 @@
 .cash-sale-layout {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr);
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
   gap: 24px;
   align-items: start;
   max-width: 1180px;
@@ -20,9 +20,17 @@
 .cash-sale-line .quantity-error { grid-column: 1 / -1; margin: 0; }
 .cash-remove-item { min-height: 46px; }
 .cash-invoice-total { padding-block: 12px; border-block-start: 1px solid var(--line); }
-.cash-month-total { margin: 14px 0 0; font-size: 1.65rem; font-weight: 700; overflow-wrap: anywhere; }
+.cash-month-panel .register-panel-heading { flex-wrap: wrap; align-items: end; margin-block-end: 16px; }
+.cash-month-table { width: 100%; table-layout: fixed; }
+.cash-month-table td, .cash-month-table th { padding: 10px 8px; overflow-wrap: anywhere; }
+.cash-month-table .cash-month-price { width: 7rem; text-align: end; font-variant-numeric: tabular-nums; }
+.cash-month-table .cash-month-photo { width: 4.5rem; text-align: center; vertical-align: top; }
+.cash-month-photo-placeholder { display: inline-block; width: 48px; height: 48px; border-radius: 6px; background: var(--line); }
+.cash-month-table tfoot { background: #edf5ef; }
+.cash-month-table tfoot th { text-transform: none; font-size: inherit; }
+.cash-month-total { color: var(--ink); }
 
-@media (max-width: 900px) {
+@media (max-width: 1050px) {
   .cash-sale-layout { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 530px) {

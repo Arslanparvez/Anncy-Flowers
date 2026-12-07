@@ -37,16 +37,56 @@
     </form>
     <ng-container [ngTemplateOutlet]="saleFeedback"></ng-container>
   </section>
-  <section class="register-panel cash-month-panel" aria-labelledby="cash-month-title">
-    <div class="register-panel-heading"><div class="panel-title"><h2 id="cash-month-title">{{i.text('Monthly Cash Sell total','إجمالي البيع النقدي الشهري')}}</h2></div></div>
-    <label>{{i.text('Month','الشهر')}}<input type="month" name="cash-month" [ngModel]="cashMonth" (ngModelChange)="loadCashMonth($event)"></label>
+  <section class="register-panel cash-month-panel" aria-labelledby="cash-month-title" [attr.aria-busy]="cashMonthLoading()">
+    <div class="register-panel-heading">
+      <div class="panel-title"><h2 id="cash-month-title">{{i.text('Monthly Cash Sell','البيع النقدي الشهري')}}</h2></div>
+      <label>{{i.text('Month','الشهر')}}<input type="month" name="cash-month" [ngModel]="cashMonth" (ngModelChange)="loadCashMonth($event)"></label>
+    </div>
     @if(cashMonthError()){
       <p class="report-error" role="alert">{{cashMonthError()}}</p>
       <button type="button" class="ghost" (click)="loadCashMonth()">{{i.text('Retry','إعادة المحاولة')}}</button>
-    }@else if(cashMonthLoading()){
-      <p class="muted" role="status">{{i.text('Loading sales total…','جار تحميل إجمالي المبيعات…')}}</p>
-    }@else if(cashMonthTotal()!==null){
-      <p class="cash-month-total" role="status"><bdi>{{i.amount(cashMonthTotal()!)}}</bdi></p>
+    }
+    @if(cashMonthLoading()&&!cashMonthReport()){
+      <p class="muted" role="status">{{i.text('Loading sales…','جار تحميل المبيعات…')}}</p>
+    }
+    @if(cashMonthReport();as report){
+      <div class="table-scroll">
+        <table class="cash-month-table" aria-labelledby="cash-month-title">
+          <thead><tr>
+            <th scope="col">{{i.text('Description','الوصف')}}</th>
+            <th scope="col" class="cash-month-price">{{i.text('Price','السعر')}}</th>
+            <th scope="col" class="cash-month-photo">{{i.text('Photo','الصورة')}}</th>
+          </tr></thead>
+          @for(invoice of report.invoices;track invoice.id){
+            <tbody>
+              @for(item of invoice.items;track $index;let first=$first){
+                <tr>
+                  <td><bdi>{{item.description}}</bdi></td>
+                  <td class="cash-month-price"><bdi>{{i.amount(item.amount_fils)}}</bdi></td>
+                  @if(first){
+                    <td class="cash-month-photo" [attr.rowspan]="invoice.items.length">
+                      @if(invoice.has_photo){
+                        @defer(on viewport){
+                          <app-cash-sell-report-photo [invoiceId]="invoice.id" />
+                        }@placeholder{
+                          <span class="cash-month-photo-placeholder" aria-hidden="true"></span>
+                        }
+                      }@else{<span class="muted">—</span>}
+                    </td>
+                  }
+                </tr>
+              }
+            </tbody>
+          }@empty{
+            <tbody><tr><td colspan="3" class="muted">{{i.text('No Cash Sell invoices for this month.','لا توجد فواتير بيع نقدي لهذا الشهر.')}}</td></tr></tbody>
+          }
+          <tfoot><tr>
+            <th scope="row">{{i.text('Total amount','المبلغ الإجمالي')}}</th>
+            <td class="cash-month-price cash-month-total"><strong><bdi>{{i.amount(report.total_fils)}}</bdi></strong></td>
+            <td></td>
+          </tr></tfoot>
+        </table>
+      </div>
     }
   </section>
   </div>

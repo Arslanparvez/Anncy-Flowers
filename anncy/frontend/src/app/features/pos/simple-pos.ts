@@ -8,6 +8,7 @@ import { Api } from '../../core/api.service';
 import { Connection } from '../../core/connection.service';
 import { businessDate, isWholeSaleQuantity, scaled, ratio } from '../../core/money';
 import { apiError } from '../../core/api-error';
+import { CashSellReportPhoto } from './cash-sell-report-photo';
 
 interface Product { id: string; name_en: string; name_ar: string; barcode: string; sale_price_fils: number; }
 interface Customer { id: string; name_en: string; name_ar: string; prefix: string; products: Product[]; }
@@ -16,9 +17,13 @@ interface CartLine { p: Product; qty: number | null; quantityTouched: boolean; }
 interface CashLine { id: number; description: string; amount: number | null; }
 interface IssuedInvoice { id: string; number: string; }
 interface PendingSale { path: string; body: object; paymentMethod: string; key: string; }
+interface CashMonthReport {
+  total_fils: number;
+  invoices: { id: string; has_photo: boolean; items: { description: string; amount_fils: number }[] }[];
+}
 
 // The inventory-enabled register remains in pos.ts while suspended.
-@Component({ selector: 'app-pos', imports: [FormsModule, RouterLink, NgTemplateOutlet], templateUrl: './simple-pos.html', styleUrls: ['./simple-pos.css', './simple-pos-cash.css'] })
+@Component({ selector: 'app-pos', imports: [FormsModule, RouterLink, NgTemplateOutlet, CashSellReportPhoto], templateUrl: './simple-pos.html', styleUrls: ['./simple-pos.css', './simple-pos-cash.css'] })
 export class Pos {
   readonly i=inject(I18n);readonly api=inject(Api);readonly connection=inject(Connection);
   readonly customers=signal<Customer[]>([]);readonly availableBranches=signal<Branch[]>([]);readonly products=signal<Product[]>([]);
@@ -30,7 +35,7 @@ export class Pos {
   readonly cashPhoto=signal<File|null>(null);
   readonly cashPhotoError=signal('');
   readonly uploadingCashPhoto=signal(false);
-  readonly cashMonthTotal=signal<number|null>(null);
+  readonly cashMonthReport=signal<CashMonthReport|null>(null);
   readonly cashMonthLoading=signal(false);
   readonly cashMonthError=signal('');
   readonly maxCashLines=40;
@@ -105,19 +110,19 @@ export class Pos {
   }
 
   async loadCashMonth(month=this.cashMonth){
+    if(month!==this.cashMonth)this.cashMonthReport.set(null);
     this.cashMonth=month;
     const request=++this.cashMonthRequest;
-    this.cashMonthTotal.set(null);
     this.cashMonthError.set('');
     const valid=/^\d{4}-(0[1-9]|1[0-2])$/.test(month);
     this.cashMonthLoading.set(valid);
     if(!valid)return;
     try{
-      const params=new URLSearchParams({month});
-      const result=await firstValueFrom(this.api.get<{total_fils:number}>(`invoices/cash-sell/monthly-total?${params}`).pipe(timeout(20000)));
-      if(request===this.cashMonthRequest)this.cashMonthTotal.set(result.total_fils);
+      const params=new URLSearchParams({month,include_items:'true'});
+      const result=await firstValueFrom(this.api.get<CashMonthReport>(`invoices/cash-sell/monthly-total?${params}`).pipe(timeout(20000)));
+      if(request===this.cashMonthRequest)this.cashMonthReport.set(result);
     }catch(error){
-      if(request===this.cashMonthRequest)this.cashMonthError.set(apiError(error,this.i.text('Could not load Cash Sell totals.','تعذر تحميل إجمالي البيع النقدي.')));
+      if(request===this.cashMonthRequest)this.cashMonthError.set(apiError(error,this.i.text('Could not load monthly Cash Sell records.','تعذر تحميل سجلات البيع النقدي الشهرية.')));
     }finally{
       if(request===this.cashMonthRequest)this.cashMonthLoading.set(false);
     }
