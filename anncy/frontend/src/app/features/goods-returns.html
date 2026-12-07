@@ -80,18 +80,24 @@
     @if(historyError()){<div class="report-error" role="alert">{{historyError()}}</div>}
     <div class="table-scroll"><table class="mobile-records return-journal"><thead><tr>
       <th>{{i.text('Invoice No.','رقم الفاتورة')}}</th><th>{{i.text('Branch','الفرع')}}</th>
-      <th>{{i.text('Total credit','إجمالي الرصيد')}}</th><th>{{i.text('Status','الحالة')}}</th><th><span class="sr-only">{{i.text('Actions','الإجراءات')}}</span></th>
+      <th>{{i.text('Total credit','إجمالي الرصيد')}}</th><th>{{i.text('Status','الحالة')}}</th><th>{{i.text('Receipt','الإيصال')}}</th><th><span class="sr-only">{{i.text('Actions','الإجراءات')}}</span></th>
     </tr></thead><tbody>
     @for(row of history();track row.id){@let editingRow = editing()?.id === row.id;<tr>
       <td class="record-title" [attr.data-label]="i.text('Invoice No.','رقم الفاتورة')"><strong><bdi>{{row.invoice_reference || '—'}}</bdi></strong><small class="block muted"><bdi>{{row.date}}</bdi></small></td>
       <td [attr.data-label]="i.text('Branch','الفرع')"><bdi>{{branchName(row)||'—'}}</bdi></td>
       <td class="return-credit-cell" [attr.data-label]="i.text('Total credit','إجمالي الرصيد')"><bdi>{{i.amount(row.refund_fils)}}</bdi></td>
       <td [attr.data-label]="i.text('Status','الحالة')"><span class="badge">{{i.text('Recorded','مسجّل')}}</span></td>
+      <td [attr.data-label]="i.text('Receipt','الإيصال')">
+        @if(row.receipt_filename){
+          <button type="button" class="return-receipt-link" [disabled]="!!openingReceipt()" [title]="row.receipt_filename" [attr.aria-label]="i.text('View receipt for ','عرض إيصال ')+(row.invoice_reference||row.number)" (click)="viewReceipt(row)">{{openingReceipt()===row.id?i.text('Opening…','جار الفتح…'):i.text('View receipt','عرض الإيصال')}}</button>
+          @if(downloadError();as failure){@if(failure.id===row.id){<p class="return-quantity-error" role="alert">{{failure.message}}</p>}}
+        }@else{<span class="muted">—</span>}
+      </td>
       <td class="record-actions"><div class="return-row-actions"><button type="button" class="ghost return-details-button" [attr.aria-label]="i.text('View return details ','عرض تفاصيل المرتجع ')+row.number" (click)="openDetails(returnDetails,row)">{{i.text('Details','التفاصيل')}}</button>
         @if(row.editable){<button type="button" class="ghost return-details-button" [disabled]="locked()||(!!editing()&&!editingRow)" [attr.aria-label]="(editingRow?i.text('Cancel edit for goods return ','إلغاء تعديل مرتجع البضاعة '):i.text('Edit goods return ','تعديل مرتجع البضاعة '))+row.number" (click)="toggleEdit(row,returnHeading)">{{editingRow?i.text('Cancel','إلغاء'):i.text('Edit','تعديل')}}</button>}
       </div></td>
     </tr>}
-    @empty{<tr><td colspan="5" class="empty-report">{{historyLoading()?i.text('Loading return records…','جار تحميل المرتجعات…'):!customerId?i.text('Choose a company to see its returns.','اختر شركة لعرض مرتجعاتها.'):historyLoaded()?i.text('No returns recorded in this period.','لا توجد مرتجعات مسجلة في هذه الفترة.'):i.text('Select Show returns to load records.','اضغط عرض المرتجعات لتحميل السجلات.')}}</td></tr>}
+    @empty{<tr><td colspan="6" class="empty-report">{{historyLoading()?i.text('Loading return records…','جار تحميل المرتجعات…'):!customerId?i.text('Choose a company to see its returns.','اختر شركة لعرض مرتجعاتها.'):historyLoaded()?i.text('No returns recorded in this period.','لا توجد مرتجعات مسجلة في هذه الفترة.'):i.text('Select Show returns to load records.','اضغط عرض المرتجعات لتحميل السجلات.')}}</td></tr>}
     </tbody></table></div>@if(historyCursor()){<div class="return-history-footer"><button type="button" class="ghost" [disabled]="historyLoading()||!!editing()" (click)="loadHistory(true)">{{i.text('Load more returns','تحميل المزيد من المرتجعات')}}</button></div>}
   </section>
 </div>
@@ -116,7 +122,7 @@
       </table>
     </div>
     @if(returned.receipt_filename){<div class="return-receipt-selection"><bdi>{{returned.receipt_filename}}</bdi>
-      <button type="button" class="ghost" [disabled]="openingReceipt()" (click)="viewReceipt(returned)">{{i.text('View receipt','عرض الإيصال')}}</button></div>}
-    @if(downloadError()){<p class="return-quantity-error" role="alert">{{downloadError()}}</p>}
+      <button type="button" class="ghost" [disabled]="!!openingReceipt()" (click)="viewReceipt(returned)">{{openingReceipt()===returned.id?i.text('Opening…','جار الفتح…'):i.text('View receipt','عرض الإيصال')}}</button></div>}
+    @if(downloadError();as failure){@if(failure.id===returned.id){<p class="return-quantity-error" role="alert">{{failure.message}}</p>}}
   }
 </dialog>

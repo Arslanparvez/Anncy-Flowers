@@ -57,7 +57,9 @@ export class GoodsReturns {
   readonly error=signal('');readonly historyError=signal('');readonly message=signal('');readonly result=signal<(SavedReturn & {edited:boolean})|null>(null);readonly saving=signal(false);
   readonly pending=signal<{body:ReturnBody;key:string}|null>(null);readonly locked=computed(()=>this.saving()||!!this.pending());
   readonly receipt=signal<File|null>(null);readonly uploading=signal(false);readonly receiptError=signal('');
-  readonly details=signal<ReturnRecord|null>(null);readonly openingReceipt=signal(false);readonly downloadError=signal('');
+  readonly details=signal<ReturnRecord|null>(null);
+  readonly openingReceipt=signal<string|null>(null);
+  readonly downloadError=signal<{id:string;message:string}|null>(null);
   readonly editing=signal<ReturnRecord|null>(null);
   readonly removeSavedReceipt=signal(false);
   readonly today=businessDate();readonly qtyText=formatQuantity;
@@ -190,7 +192,6 @@ export class GoodsReturns {
   }
 
   openDetails(dialog: HTMLDialogElement, record: ReturnRecord) {
-    this.downloadError.set('');
     this.details.set(record);
     this.changeDetector.detectChanges();
     dialog.showModal();
@@ -198,22 +199,26 @@ export class GoodsReturns {
 
   async viewReceipt(record: ReturnRecord) {
     if (this.openingReceipt() || !record.receipt_filename) return;
-    this.openingReceipt.set(true);
-    this.downloadError.set('');
+    this.downloadError.set(null);
+    const tab = window.open('', '_blank');
+    if (!tab) {
+      this.downloadError.set({id:record.id,message:this.i.text('Allow pop-ups for this site and try opening the receipt again.','اسمح بالنوافذ المنبثقة لهذا الموقع ثم حاول فتح الإيصال مرة أخرى.')});
+      return;
+    }
+    tab.opener = null;
+    tab.document.title = record.receipt_filename;
+    tab.document.body?.append(this.i.text('Opening return receipt…','جار فتح إيصال المرتجع…'));
+    this.openingReceipt.set(record.id);
     try {
       const result = await firstValueFrom(this.api.get<{download_url:string}>(
         `company-returns/${encodeURIComponent(record.id)}/receipt/download-url`,
       ).pipe(timeout(20000)));
-      if (this.details()?.id !== record.id) return;
-      const link = document.createElement('a');
-      link.href = result.download_url;
-      link.target = '_blank';
-      link.rel = 'noopener';
-      link.click();
+      if (!tab.closed) tab.location.replace(result.download_url);
     } catch (error) {
-      if (this.details()?.id === record.id) this.downloadError.set(apiError(error, this.i.text('Could not open the return receipt.','تعذر فتح إيصال المرتجع.')));
+      tab.close();
+      this.downloadError.set({id:record.id,message:apiError(error,this.i.text('Could not open the return receipt.','تعذر فتح إيصال المرتجع.'))});
     } finally {
-      this.openingReceipt.set(false);
+      this.openingReceipt.set(null);
     }
   }
   async loadHistory(more=false, saved?:ReturnRecord){

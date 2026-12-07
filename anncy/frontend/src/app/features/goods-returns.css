@@ -8,6 +8,7 @@
 .return-receipt-selection bdi { overflow-wrap: anywhere; }
 .return-journal .record-title strong { color: var(--forest); overflow-wrap: anywhere; }
 .return-journal .return-details-button { min-height: 36px; padding: 6px 11px; }
+.return-journal .return-receipt-link { background: transparent; border: 0; color: var(--forest); min-height: 36px; padding: 4px 0; text-decoration: underline; }
 .return-row-actions { display: flex; flex-wrap: wrap; justify-content: end; gap: 8px; }
 .return-details-dialog {
   width: min(710px, calc(100% - 28px)); max-height: calc(100% - 28px);
