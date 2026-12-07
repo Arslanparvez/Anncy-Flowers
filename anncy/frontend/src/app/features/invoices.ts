@@ -54,7 +54,9 @@ interface InvoiceConfirmation {
       </div>
     </div>
     <div class="invoice-meta">
-      <div class="invoice-bill-to"><small>{{i.text('Billed to','فاتورة إلى')}}</small><b>{{customerName(inv)}}</b></div>
+      <div class="invoice-bill-to"><small>{{i.text('Billed to','فاتورة إلى')}}</small><b><bdi>{{customerName(inv)}}</bdi></b>
+        @if(inv.cash_sell && inv.customer_contact_number){<small>{{i.text('Contact number','رقم التواصل')}} <bdi dir="ltr">{{inv.customer_contact_number}}</bdi></small>}
+      </div>
       <div><small>{{i.text('Company','الشركة')}}</small><b>Anncy Flowers</b></div>
       @if(inv.branch_name_en||inv.branch_name_ar){<div class="invoice-branch"><small>{{i.text('Branch','الفرع')}}</small><b dir="auto">{{i.lang()==='ar'?(inv.branch_name_ar||inv.branch_name_en):(inv.branch_name_en||inv.branch_name_ar)}}</b></div>}
       <div><small>{{i.text('Payment status','حالة الدفع')}}</small><b>{{payment(inv.payment_method)}}</b></div>
@@ -233,7 +235,7 @@ export class Invoices {
   }
   canMarkUnpaid(){const invoice=this.invoice();return !!invoice&&invoice.inventory_tracked===false&&!!invoice.customer_id&&invoice.status!=='cancelled'&&!invoice.state?.payment_correction&&['cash','bank_transfer','cheque'].includes(invoice.payment_method);}
   rangeChanged(){const range=this.appliedRange();return !!range&&(range.start!==this.start||range.end!==this.end);}
-  filtered(){const query=this.query().trim().toLowerCase();return this.rows().filter(row=>!query||[row.number,row.customer_name_en,row.customer_name_ar,row.channel_name_en,row.channel_name_ar,row.branch_name_en,row.branch_name_ar].join(' ').toLowerCase().includes(query));}
+  filtered(){const query=this.query().trim().toLowerCase();return this.rows().filter(row=>!query||[row.number,row.customer_name_en,row.customer_name_ar,row.channel_name_en,row.channel_name_ar,row.branch_name_en,row.branch_name_ar,row.cash_sell?'Cash Sell بيع نقدي':''].join(' ').toLowerCase().includes(query));}
   async load(more=false){
     if(this.correctionPending())return;
     const id=this.route.snapshot.paramMap.get('id');this.detailId.set(id);

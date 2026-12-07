@@ -19,6 +19,15 @@
     </div>
     @let invoiceTotal = cashInvoiceTotal();
     <form class="cash-sale-form" #cashForm="ngForm" (ngSubmit)="(uncertain()||cashForm.valid)&&complete()">
+      <div class="cash-customer-details">
+        <label>{{i.text('Customer name (optional)','اسم العميل (اختياري)')}}
+          <input name="cash-customer-name" [(ngModel)]="cashCustomerName" [disabled]="locked()" maxlength="120" autocomplete="off" dir="auto">
+        </label>
+        <label>{{i.text('Contact number (optional)','رقم التواصل (اختياري)')}}
+          <input name="cash-contact-number" type="tel" [(ngModel)]="cashContactNumber" [disabled]="locked()" maxlength="40" [pattern]="cashContactPattern" #contact="ngModel" [attr.aria-describedby]="contact.invalid?'cash-contact-error':null" autocomplete="off" dir="ltr">
+        </label>
+        @if(contact.invalid){<p id="cash-contact-error" class="quantity-error" role="status">{{i.text('Enter a valid phone number.','أدخل رقم هاتف صالحًا.')}}</p>}
+      </div>
       @for(line of cashLines;track line.id;let index=$index){
         @let invalidAmount = line.amount!==null&&!cashAmountFils(line.amount);
         <div class="cash-sale-line">

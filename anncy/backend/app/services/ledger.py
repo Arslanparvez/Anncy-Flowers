@@ -125,8 +125,10 @@ def execute(action: str, body: d.Input, actor: dict, idempotency_key: str, callb
     payload = body.model_dump(mode="json")
     if isinstance(body, d.CustomerPayment) and payload.get("receipt_file_id") is None:
         payload.pop("receipt_file_id", None)
-    if isinstance(body, (d.CashSell, d.CashSellItems)) and payload.get("photo_file_id") is None:
-        payload.pop("photo_file_id", None)
+    if isinstance(body, d.CashSellDetails):
+        for field in ("photo_file_id", "customer_name", "customer_contact_number"):
+            if not payload[field]:
+                payload.pop(field)
     if isinstance(body, d.InvoiceEdit) and body.invoice_date is None:
         payload.pop("invoice_date", None)
     # Preserve pre-SOA request hashes for queued sales retried after an upgrade.
@@ -346,13 +348,16 @@ def cash_sell(work: Work, body: d.CashSell | d.CashSellItems):
         "group": "direct", "inventory_tracked": False, "platform": None,
         "company_name_en": company["name_en"], "company_name_ar": company["name_ar"],
         "channel_name_en": company["name_en"], "channel_name_ar": company["name_ar"],
-        "branch_name_en": "", "branch_name_ar": "", "customer_name_en": "Cash Sell", "customer_name_ar": "بيع نقدي",
+        "branch_name_en": "", "branch_name_ar": "", "customer_name_en": body.customer_name or "Cash Sell",
+        "customer_name_ar": body.customer_name or "بيع نقدي",
         "lines": lines, "subtotal_fils": amount, "total_fils": amount, "discount_fils": 0, "discount_bps": 0,
         "discount_type": "none", "cost_fils": 0, "commission_fils": 0, "payment_method": "cash",
         "po_number": None, "external_ref": None, "local_ref": None, "tax_enabled": False,
     }
     if body.photo_file_id:
         record["cash_sell_photo_file_id"] = body.photo_file_id
+    if body.customer_contact_number:
+        record["customer_contact_number"] = body.customer_contact_number
     return _write_invoice(work, record, counter_id)
 
 

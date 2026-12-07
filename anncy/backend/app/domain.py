@@ -82,13 +82,18 @@ class CashSellLine(Input):
     amount_fils: Annotated[StrictInt, Field(gt=0, le=1_000_000_000)]
 
 
-class CashSell(CashSellLine):
+class CashSellDetails(Input):
     photo_file_id: Id | None = None
+    customer_name: str | None = Field(default=None, max_length=120)
+    customer_contact_number: str | None = Field(default=None, max_length=40, pattern=r"^\+?[\d ().-]*\d[\d ().-]*$")
 
 
-class CashSellItems(Input):
+class CashSell(CashSellLine, CashSellDetails):
+    pass
+
+
+class CashSellItems(CashSellDetails):
     items: list[CashSellLine] = Field(min_length=1, max_length=40)
-    photo_file_id: Id | None = None
 
     @model_validator(mode="after")
     def check_total(self):

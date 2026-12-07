@@ -40,6 +40,9 @@ export class Pos {
   readonly cashMonthError=signal('');
   readonly maxCashLines=40;
   readonly maxCashTotal=1_000_000_000;
+  readonly cashContactPattern=/^\+?[\p{Nd} ().-]*\p{Nd}[\p{Nd} ().-]*$/u;
+  cashCustomerName='';
+  cashContactNumber='';
   cashMonth=businessDate().slice(0,7);
   private cashMonthRequest=0;
   private nextCashLineId=0;
@@ -175,6 +178,7 @@ export class Pos {
   private async cashSellBody(){
     if(!this.cashLinesValid()||this.cashInvoiceTotal()>this.maxCashTotal)return null;
     const items=this.cashLines.map(line=>({description:line.description.trim(),amount_fils:this.cashAmountFils(line.amount)}));
+    const customer_name=this.cashCustomerName.trim(), customer_contact_number=this.cashContactNumber.trim();
     const file=this.cashPhoto();
     if(file&&!this.uploadedCashPhotoId){
       this.uploadingCashPhoto.set(true);
@@ -187,7 +191,8 @@ export class Pos {
         return null;
       }finally{this.uploadingCashPhoto.set(false);}
     }
-    return {items,...(this.uploadedCashPhotoId?{photo_file_id:this.uploadedCashPhotoId}:{})};
+    return {items,...(customer_name?{customer_name}:{}),...(customer_contact_number?{customer_contact_number}:{}),
+      ...(this.uploadedCashPhotoId?{photo_file_id:this.uploadedCashPhotoId}:{})};
   }
 
   private companySaleBody(){
@@ -218,7 +223,11 @@ export class Pos {
       const original=this.pending;
       const receipt=await firstValueFrom(this.api.post<IssuedInvoice>(original.path,original.body,original.key).pipe(timeout(20000)));
       this.pending=null;this.uncertain.set(false);this.receipt.set({...receipt,payment_method:original.paymentMethod});
-      if(cash){this.cashLines=[this.emptyCashLine()];this.clearCashPhoto();void this.loadCashMonth();}
+      if(cash){
+        this.cashLines=[this.emptyCashLine()];
+        this.cashCustomerName='';this.cashContactNumber='';
+        this.clearCashPhoto();void this.loadCashMonth();
+      }
       else{this.cart.set([]);this.externalRef='';this.poNumber='';this.payment='on_account';this.paymentStatus='unpaid';}
       this.notice.set(this.i.text('Sale saved.','تم حفظ البيع.'));
     }catch(error:any){
