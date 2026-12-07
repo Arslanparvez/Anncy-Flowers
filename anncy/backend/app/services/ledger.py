@@ -676,6 +676,40 @@ def edit_standalone_company_return(return_id):
     return run
 
 
+def delete_standalone_company_return(return_id):
+    def run(work: Work, body: d.RecordRevision):
+        previous = work.read("company_returns", return_id)
+        if not can_use(work.actor, previous.get("channel_id") or pos_catalogue.CHANNEL_ID, previous.get("branch_id")):
+            raise HTTPException(403, "No access to this goods return")
+        if previous.get("standalone_company_return") is not True:
+            raise HTTPException(409, "This goods return is linked to a sale and cannot be deleted here")
+        if previous.get("revision", 0) != body.expected_revision:
+            raise HTTPException(409, "This goods return has changed. Reload the records before deleting it.")
+
+        customer_id, refund = previous.get("customer_id"), previous.get("refund_fils")
+        query = work.db.collection("returns").where("return_group_id", "==", return_id).limit(41)
+        lines = {snapshot.id: snapshot.to_dict() for snapshot in work.tx.get(query)}
+        if (not customer_id or type(refund) is not int or refund < 0 or not 1 <= len(lines) <= 40
+                or len(lines) != len(previous.get("items") or [])
+                or any(line.get("standalone_company_return") is not True or line.get("invoice_id")
+                       or line.get("inventory_tracked") is not False or line.get("warehouse_id") or line.get("settlement") != "account_credit"
+                       or line.get("customer_id") != customer_id or line.get("revision", 0) != body.expected_revision
+                       or type(line.get("refund_fils")) is not int or line["refund_fils"] < 0 for line in lines.values())
+                or sum(line["refund_fils"] for line in lines.values()) != refund):
+            raise HTTPException(409, "The goods return and its credit need review before deletion")
+
+        current_balance = work.read("customer_account_balances", customer_id, required=False) or {}
+        if type(current_balance.get("balance_fils")) is not int:
+            raise HTTPException(409, "The company balance needs review before deletion")
+        balance = account(work, customer_id, refund)
+        work.source("company_return_deletions", {"return_id": return_id, "before": previous, "lines": lines}, return_id)
+        for ident in lines:
+            work.tx.delete(work.ref("returns", ident))
+        work.tx.delete(work.ref("company_returns", return_id))
+        return {"id": return_id, "balance_fils": balance}
+    return run
+
+
 def standalone_company_return(work: Work, body: d.StandaloneCompanyReturn, *, return_id=None, previous=None):
     """Save a standalone return and apply its change to the company credit."""
     from .reporting import KUWAIT

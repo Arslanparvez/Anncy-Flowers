@@ -168,6 +168,35 @@ def test_journal_paginates_newest_recorded_returns_first_without_splitting_produ
     assert [batch for batch in batches if batch] == [[f"company_returns/{row['id']}" for row in both]]
 
 
+def test_delete_return_reverses_only_its_credit_and_archives_receipt_link(setup):
+    db, client = setup
+    file_id = "receipt-to-retain"
+    db.collection("file_metadata").document(file_id).set({"purpose": "goods_return_receipt", "status": "ready",
+        "uploaded_by": ACTOR["id"], "original_filename": "receipt.pdf"})
+    first = post(client, body(receipt_file_id=file_id)).json()
+    remaining = post(client, body(), "another-live-return").json()
+    ident = first["id"]
+    path = f"/company-returns/{ident}/delete"
+    headers = {"Idempotency-Key": "delete-standalone-return"}
+    actor = {"id": "return-coworker", "role": "employee", "channel_ids": ["unrelated"]}
+    app.dependency_overrides[core.current_user] = lambda: actor
+    assert client.post(path, json={"expected_revision": 0}, headers=headers).status_code == 403
+    actor["access_mode"] = "mvp"
+    assert client.post(path, json={"expected_revision": 1}, headers=headers).status_code == 409
+
+    deleted = client.post(path, json={"expected_revision": 0}, headers=headers)
+    assert deleted.status_code == 200, deleted.text
+    assert deleted.json() == {"id": ident, "balance_fils": -remaining["refund_fils"]}
+    assert client.post(path, json={"expected_revision": 0}, headers=headers).json() == deleted.json()
+    assert client.get(f"/company-returns/{ident}/receipt/download-url").status_code == 404
+    assert db.data[f"file_metadata/{file_id}"]["return_group_id"] == ident
+    archive = db.data[f"company_return_deletions/{ident}"]
+    assert archive["before"]["receipt_file_id"] == file_id and len(archive["lines"]) == 2
+    query = {"customer_id": CUSTOMER, "start": str(TODAY), "end": str(TODAY)}
+    assert [row["id"] for row in client.get("/company-returns/journal", params=query).json()["items"]] == [remaining["id"]]
+    assert statements.statement(CUSTOMER, TODAY, TODAY)["closing_balance_fils"] == -remaining["refund_fils"]
+
+
 def test_edit_return_preserves_number_and_saved_price_and_replaces_its_credit(setup):
     db, client = setup
     file_id = "return-receipt-original"

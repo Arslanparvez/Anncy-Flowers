@@ -258,6 +258,7 @@ def _matching_expenses(start, end, vendor_id, category):
 
 def expense_records(start, end, limit, after, vendor_id, category):
     matching = _matching_expenses(start, end, vendor_id, category)
+    matching.sort(key=_expense_record_order, reverse=True)
     summary = {"total_fils": sum(row["amount_fils"] for row in matching),
                "count": len(matching), "category_count": len({row["category"] for row in matching})}
     offset = 0
@@ -269,6 +270,20 @@ def expense_records(start, end, limit, after, vendor_id, category):
     items = matching[offset:offset + limit]
     return {"items": items, "next_cursor": items[-1]["id"] if offset + limit < len(matching) else None,
             "summary": summary}
+
+
+def _expense_record_order(row):
+    created = row.get("created_at")
+    if isinstance(created, str):
+        try:
+            created = datetime.fromisoformat(created)
+        except ValueError:
+            created = None
+    if not isinstance(created, datetime):
+        created = datetime.combine(date.fromisoformat(row["date"]), time.min, KUWAIT)
+    elif created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return created, row["id"]
 
 
 @router.get("/exports/expenses.xlsx")

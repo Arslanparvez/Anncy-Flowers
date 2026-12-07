@@ -47,7 +47,7 @@ interface ReturnBody {
   remove_receipt?: boolean;
 }
 
-@Component({selector:'app-goods-returns',imports:[FormsModule,RouterLink],templateUrl:'./goods-returns.html',styleUrl:'./goods-returns.css'})
+@Component({selector:'app-goods-returns',imports:[FormsModule,RouterLink],templateUrl:'./goods-returns.html',styleUrls:['./goods-returns.css','./invoice-confirmation.css']})
 export class GoodsReturns {
   readonly api=inject(Api);readonly i=inject(I18n);private readonly route=inject(ActivatedRoute);
   private readonly changeDetector=inject(ChangeDetectorRef);
@@ -55,11 +55,14 @@ export class GoodsReturns {
   readonly branches=signal<ReturnBranch[]>([]);readonly branchesLoading=signal(false);readonly branchError=signal('');
   readonly history=signal<ReturnRecord[]>([]);readonly historyCursor=signal<string|null>(null);readonly historyLoading=signal(false);readonly historyLoaded=signal(false);
   readonly error=signal('');readonly historyError=signal('');readonly message=signal('');readonly result=signal<(SavedReturn & {edited:boolean})|null>(null);readonly saving=signal(false);
-  readonly pending=signal<{body:ReturnBody;key:string}|null>(null);readonly locked=computed(()=>this.saving()||!!this.pending());
+  readonly pending=signal<{body:ReturnBody;key:string}|null>(null);readonly locked=computed(()=>this.saving()||!!this.pending()||this.deleting());
   readonly receipt=signal<File|null>(null);readonly uploading=signal(false);readonly receiptError=signal('');
   readonly details=signal<ReturnRecord|null>(null);
   readonly openingReceipt=signal<string|null>(null);
   readonly downloadError=signal<{id:string;message:string}|null>(null);
+  readonly deleteTarget=signal<{row:ReturnRecord;key:string}|null>(null);
+  readonly deleting=signal(false);
+  readonly deleteError=signal('');
   readonly editing=signal<ReturnRecord|null>(null);
   readonly removeSavedReceipt=signal(false);
   readonly today=businessDate();readonly qtyText=formatQuantity;
@@ -90,7 +93,10 @@ export class GoodsReturns {
   conditionLabel(condition:string){return condition==='damaged'?this.i.text('Damaged','تالف'):this.i.text('Good','جيد');}
   private validRange(start:string,end:string){return /^\d{4}-\d{2}-\d{2}$/.test(start)&&/^\d{4}-\d{2}-\d{2}$/.test(end)&&end>=start&&Date.parse(end)-Date.parse(start)<=366*86400000;}
   private selectedHistoryRange():HistoryRange { return {customer:this.customerId,start:this.historyStart,end:this.historyEnd}; }
-  historyFiltersChanged(){const range=this.appliedHistoryRange;return !!range&&(range.customer!==this.customerId||range.start!==this.historyStart||range.end!==this.historyEnd);}
+  historyFiltersChanged(selected=this.selectedHistoryRange()){
+    const range=this.appliedHistoryRange;
+    return !!range&&(range.customer!==selected.customer||range.start!==selected.start||range.end!==selected.end);
+  }
   private async loadCatalogue() {
     const configuration = await firstValueFrom(this.api.get<{customers: ReturnCompany[]}>('pos/configuration').pipe(timeout(20000)));
     this.customers.set(configuration.customers);
@@ -221,9 +227,42 @@ export class GoodsReturns {
       this.openingReceipt.set(null);
     }
   }
-  async loadHistory(more=false, saved?:ReturnRecord){
+  openDelete(dialog:HTMLDialogElement,row:ReturnRecord){
+    if(!row.editable||this.locked()||this.editing()||this.historyLoading())return;
+    this.deleteError.set('');
+    this.deleteTarget.set({row,key:crypto.randomUUID()});
+    this.changeDetector.detectChanges();
+    dialog.showModal();
+  }
+
+  async confirmDelete(dialog:HTMLDialogElement){
+    const target=this.deleteTarget();
+    if(!target||this.locked())return;
+    this.deleting.set(true);
+    this.deleteError.set('');
+    this.message.set('');
+    this.result.set(null);
+    try{
+      await firstValueFrom(this.api.post(`company-returns/${encodeURIComponent(target.row.id)}/delete`,
+        {expected_revision:target.row.revision??0},target.key).pipe(timeout(20000)));
+    }catch(error){
+      if((error as {status?:number}).status!==404){
+        this.deleteError.set(apiError(error,this.i.text('Could not delete the goods return. Try again.','تعذر حذف مرتجع البضاعة. أعد المحاولة.')));
+        return;
+      }
+    }finally{this.deleting.set(false);}
+    this.history.update(rows=>rows.filter(row=>row.id!==target.row.id));
+    if(this.historyCursor()===target.row.id){
+      this.historyCursor.set(null);
+      void this.loadHistory(false,undefined,this.appliedHistoryRange??undefined);
+    }
+    dialog.close();
+    this.message.set(this.i.text('Goods return deleted.','تم حذف مرتجع البضاعة.'));
+  }
+
+  async loadHistory(more=false, saved?:ReturnRecord, filters?:HistoryRange){
     if(!this.customerId||this.editing())return;
-    const range=more?this.appliedHistoryRange:this.selectedHistoryRange();
+    const range=more?this.appliedHistoryRange:filters??this.selectedHistoryRange();
     const cursor=more?this.historyCursor():null;
     if(!range||(more&&!cursor))return;
     if(!this.validRange(range.start,range.end)){
@@ -233,7 +272,7 @@ export class GoodsReturns {
     const request=++this.historyRequest;
     this.historyLoading.set(true);
     this.historyError.set('');
-    if(!more&&(!this.appliedHistoryRange||this.historyFiltersChanged())){
+    if(!more&&(!this.appliedHistoryRange||this.historyFiltersChanged(range))){
       if(!saved)this.history.set([]);
       this.historyCursor.set(null);
       this.historyLoaded.set(false);

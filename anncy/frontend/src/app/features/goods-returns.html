@@ -94,7 +94,9 @@
         }@else{<span class="muted">—</span>}
       </td>
       <td class="record-actions"><div class="return-row-actions"><button type="button" class="ghost return-details-button" [attr.aria-label]="i.text('View return details ','عرض تفاصيل المرتجع ')+row.number" (click)="openDetails(returnDetails,row)">{{i.text('Details','التفاصيل')}}</button>
-        @if(row.editable){<button type="button" class="ghost return-details-button" [disabled]="locked()||(!!editing()&&!editingRow)" [attr.aria-label]="(editingRow?i.text('Cancel edit for goods return ','إلغاء تعديل مرتجع البضاعة '):i.text('Edit goods return ','تعديل مرتجع البضاعة '))+row.number" (click)="toggleEdit(row,returnHeading)">{{editingRow?i.text('Cancel','إلغاء'):i.text('Edit','تعديل')}}</button>}
+        @if(row.editable){<button type="button" class="ghost return-details-button" [disabled]="locked()||(!!editing()&&!editingRow)" [attr.aria-label]="(editingRow?i.text('Cancel edit for goods return ','إلغاء تعديل مرتجع البضاعة '):i.text('Edit goods return ','تعديل مرتجع البضاعة '))+row.number" (click)="toggleEdit(row,returnHeading)">{{editingRow?i.text('Cancel','إلغاء'):i.text('Edit','تعديل')}}</button>
+          <button type="button" class="ghost return-details-button" [disabled]="locked()||!!editing()||historyLoading()" [attr.aria-label]="i.text('Delete goods return ','حذف مرتجع البضاعة ')+(row.invoice_reference||row.number)" (click)="openDelete(returnDelete,row)">{{i.text('Delete','حذف')}}</button>
+        }
       </div></td>
     </tr>}
     @empty{<tr><td colspan="6" class="empty-report">{{historyLoading()?i.text('Loading return records…','جار تحميل المرتجعات…'):!customerId?i.text('Choose a company to see its returns.','اختر شركة لعرض مرتجعاتها.'):historyLoaded()?i.text('No returns recorded in this period.','لا توجد مرتجعات مسجلة في هذه الفترة.'):i.text('Select Show returns to load records.','اضغط عرض المرتجعات لتحميل السجلات.')}}</td></tr>}
@@ -124,5 +126,18 @@
     @if(returned.receipt_filename){<div class="return-receipt-selection"><bdi>{{returned.receipt_filename}}</bdi>
       <button type="button" class="ghost" [disabled]="!!openingReceipt()" (click)="viewReceipt(returned)">{{openingReceipt()===returned.id?i.text('Opening…','جار الفتح…'):i.text('View receipt','عرض الإيصال')}}</button></div>}
     @if(downloadError();as failure){@if(failure.id===returned.id){<p class="return-quantity-error" role="alert">{{failure.message}}</p>}}
+  }
+</dialog>
+
+<dialog #returnDelete class="invoice-confirmation" aria-labelledby="return-delete-title" (cancel)="deleting()&&$event.preventDefault()" (close)="!returnDelete.open&&deleteTarget.set(null)">
+  @if(deleteTarget();as target){
+    <h2 id="return-delete-title">{{i.text('Delete goods return?','حذف مرتجع البضاعة؟')}}</h2>
+    <p><bdi>{{target.row.invoice_reference||target.row.number}}</bdi> · <bdi>{{target.row.date}}</bdi></p>
+    <p>{{i.text('This will remove the return and reverse its credit of','سيُحذف المرتجع ويُعكس رصيده البالغ')}} <bdi>{{i.amount(target.row.refund_fils)}}</bdi>.</p>
+    @if(deleteError()){<div class="report-error" role="alert">{{deleteError()}}</div>}
+    <div class="invoice-confirmation-actions">
+      <button type="button" class="ghost" autofocus [disabled]="deleting()" (click)="returnDelete.close()">{{i.text('Cancel','إلغاء')}}</button>
+      <button type="button" class="danger" [disabled]="deleting()" (click)="confirmDelete(returnDelete)">{{deleting()?i.text('Deleting…','جار الحذف…'):i.text('Delete return','حذف المرتجع')}}</button>
+    </div>
   }
 </dialog>

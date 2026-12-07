@@ -1,4 +1,5 @@
 from copy import deepcopy
+from datetime import datetime, timezone
 from io import BytesIO
 from xml.etree import ElementTree
 from zipfile import ZipFile
@@ -124,6 +125,22 @@ def test_employee_deletes_expense_from_totals_and_keeps_recovery_record(client):
     assert db.data[f"expense_deletions/{ident}"]["before"] == original
     params = {"start": "2026-11-01", "end": "2026-11-30"}
     assert client.get("/records/expenses", params=params).json()["summary"] == {"total_fils": 0, "count": 0, "category_count": 0}
+
+
+def test_expense_records_page_by_recording_time_with_a_legacy_date_fallback(client):
+    client, db = client
+    first = post_expense(client, "expense-entered-first", date="2026-11-20").json()["id"]
+    latest = post_expense(client, "expense-entered-last", date="2026-11-03").json()["id"]
+    db.collection("expenses").document(first).update({"created_at": datetime(2026, 11, 20, 9, tzinfo=timezone.utc)})
+    db.collection("expenses").document(latest).update({"created_at": "2026-11-21T10:00:00+03:00"})
+    db.collection("expenses").document("expense-legacy").set({"date": "2026-11-12", "amount_fils": 1000, "category": "other"})
+    query = {"start": "2026-11-01", "end": "2026-11-30", "limit": 1}
+    page = client.get("/records/expenses", params=query).json()
+    assert [item["id"] for item in page["items"]] == [latest]
+    assert page["next_cursor"] == latest
+    rest = client.get("/records/expenses", params={**query, "limit": 2, "after": latest}).json()
+    assert [item["id"] for item in rest["items"]] == [first, "expense-legacy"]
+    assert rest["summary"] == page["summary"]
 
 
 def test_vendor_category_date_filters_and_totals_include_all_pages_and_legacy_rows(client):

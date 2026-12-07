@@ -74,6 +74,12 @@ def edit_company_return(return_id: d.Id, body: d.StandaloneCompanyReturnEdit, id
                           ledger.edit_standalone_company_return(return_id))
 
 
+@router.post("/company-returns/{return_id}/delete")
+def delete_company_return(return_id: d.Id, body: d.RecordRevision, idempotency_key: Key, user=Depends(current_user)):
+    return ledger.execute(f"company.return.delete:{return_id}", body, user, idempotency_key,
+                          ledger.delete_standalone_company_return(return_id))
+
+
 @router.get("/exports/statement.xlsx")
 def export_statement(customer_id: d.Id, start: date, end: date, user=Depends(current_user)):
     del user
