@@ -272,7 +272,7 @@ def company_return_journal(customer_id, start, end, actor, limit=100, after=None
     if after and not cursor:
         raise HTTPException(422, "Invalid cursor for the selected return dates")
     page = _page(list(records.values()), cursor, limit,
-                 lambda row: (row["date"], _timestamp(row["created_at"]), row["id"]))
+                 lambda row: (_timestamp(row["created_at"]), row["id"]))
     if not page["items"]:
         return page
     refs = [db.collection("company_returns").document(row["id"]) for row in page["items"]]

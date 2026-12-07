@@ -255,8 +255,7 @@ export class GoodsReturns {
   private mergeHistory(existing:ReturnRecord[], updated:ReturnRecord[]){
     const records=new Map(existing.map(row=>[row.id,row]));
     for(const row of updated)records.set(row.id,row);
-    return [...records.values()].sort((a,b)=>b.date.localeCompare(a.date)
-      || Date.parse(b.created_at)-Date.parse(a.created_at) || b.id.localeCompare(a.id));
+    return [...records.values()].sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at) || b.id.localeCompare(a.id));
   }
 
   private showSavedReturn(response:SavedReturn, body:ReturnBody, editing:ReturnRecord|null){

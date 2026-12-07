@@ -140,16 +140,21 @@ def test_branch_and_uploaded_receipt_are_saved_with_the_grouped_return(setup, mo
     assert client.get(receipt_path).json()["download_url"] == "https://storage.invalid/receipt"
 
 
-def test_journal_paginates_returns_without_splitting_their_products(setup, monkeypatch):
+def test_journal_paginates_newest_recorded_returns_first_without_splitting_products(setup, monkeypatch):
     db, client = setup
-    assert post(client, body(), "earlier-return-key").status_code == 201
-    assert post(client, body(), "newest-return-key").status_code == 201
-    query = {"customer_id": CUSTOMER, "start": str(TODAY), "end": str(TODAY), "limit": 1}
+    earlier = post(client, body(), "earlier-return-key")
+    backdated = str(TODAY - timedelta(days=1))
+    newest = post(client, body(date=backdated), "newest-return-key")
+    assert earlier.status_code == newest.status_code == 201
+    query = {"customer_id": CUSTOMER, "start": backdated, "end": str(TODAY), "limit": 1}
     first = client.get("/company-returns/journal", params=query).json()
     second = client.get("/company-returns/journal", params={**query, "after":first["next_cursor"]}).json()
     assert len(first["items"][0]["items"]) == len(second["items"][0]["items"]) == 2
-    assert first["items"][0]["id"] != second["items"][0]["id"]
+    assert first["items"][0]["id"] == newest.json()["id"]
+    assert second["items"][0]["id"] == earlier.json()["id"]
     assert second["next_cursor"] is None
+    filtered = client.get("/company-returns/journal", params={**query, "start": str(TODAY)}).json()
+    assert [row["id"] for row in filtered["items"]] == [earlier.json()["id"]]
 
     batches = []
     get_all = db.get_all
