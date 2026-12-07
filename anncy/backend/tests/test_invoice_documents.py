@@ -170,7 +170,8 @@ def test_cash_sell_photo_upload_is_optional_and_private_to_the_linked_invoice(db
                 "size_bytes": len(content), "purpose": "cash_sell_photo"})
             assert upload.status_code == 201, upload.text
             file_id = upload.json()["file_id"]
-            body["photo_file_id"] = file_id
+            body = {"items": [{"description": "Walk-in bouquet", "amount_fils": 5000},
+                              {"description": "Gift wrap", "amount_fils": 230}], "photo_file_id": file_id}
             key = {"Idempotency-Key": "cash-with-photo"}
             assert client.post(route, json=body, headers=key).status_code == 422
             assert client.post(f"/uploads/{file_id}/complete").status_code == 200
@@ -182,7 +183,8 @@ def test_cash_sell_photo_upload_is_optional_and_private_to_the_linked_invoice(db
             assert invoice["number"] == "CS#02" and invoice["total_fils"] == 5230
             detail = f"/invoices/{invoice['id']}"
             linked_photo = detail + "/cash-sell-photo/download-url"
-            assert client.get(detail).json()["cash_sell_photo_file_id"] == file_id
+            saved = client.get(detail).json()
+            assert saved["cash_sell_photo_file_id"] == file_id and len(saved["lines"]) == 2
             actor = {**ACTOR, "id": "authorized-colleague"}
             assert client.get(f"/uploads/{file_id}/download-url").status_code == 403
             assert client.get(linked_photo).json()["download_url"] == "https://private.invalid/cash-photo"

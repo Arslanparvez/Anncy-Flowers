@@ -7,12 +7,14 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from fastapi.responses import Response
 
-from .. import domain as d
-from ..core import admin_only, current_user, get_db, is_admin
+from .. import domain as d, pos_catalogue
+from ..core import admin_only, can_use, current_user, get_db, is_admin
 from ..expense_vendors import DEFAULT_VENDORS
 from ..services import ledger as l
 from ..services.invoice_edits import edit_invoice, edit_permissions
+from ..services.reporting import KUWAIT, bounds, cash_sell_total
 from ..services.xlsx import workbook
+from .dashboard import _period_bounds
 
 router = APIRouter(tags=["business operations"])
 Key = Annotated[str, Header(alias="Idempotency-Key", min_length=8, max_length=120)]
@@ -24,8 +26,22 @@ def invoice(body: d.Sale, idempotency_key: Key, user=Depends(current_user)):
 
 
 @router.post("/invoices/cash-sell", status_code=201)
-def cash_sell(body: d.CashSell, idempotency_key: Key, user=Depends(current_user)):
+def cash_sell(body: d.CashSellItems | d.CashSell, idempotency_key: Key, user=Depends(current_user)):
     return l.execute("invoice.create", body, user, idempotency_key, l.cash_sell)
+
+
+@router.get("/invoices/cash-sell/monthly-total")
+def cash_sell_monthly_total(month: str | None = Query(None, pattern=r"^[0-9]{4}-(0[1-9]|1[0-2])$"),
+                            user=Depends(current_user)):
+    if not can_use(user, pos_catalogue.CHANNEL_ID):
+        raise HTTPException(403, "No access to the Cash Sell register")
+    try:
+        anchor = date.fromisoformat(f"{month}-01") if month else datetime.now(KUWAIT).date()
+        first, last = _period_bounds("month", anchor)
+        lower, upper = bounds(first, last)
+    except (ValueError, OverflowError) as exc:
+        raise HTTPException(422, "Select a valid month") from exc
+    return {"month": first.isoformat()[:7], "total_fils": cash_sell_total(get_db(), lower, upper)}
 
 
 @router.post("/invoices/{invoice_id}/cancel")

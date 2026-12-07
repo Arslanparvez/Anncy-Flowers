@@ -6,18 +6,19 @@ import { firstValueFrom, timeout } from 'rxjs';
 import { I18n } from '../../core/i18n.service';
 import { Api } from '../../core/api.service';
 import { Connection } from '../../core/connection.service';
-import { isWholeSaleQuantity, scaled, ratio } from '../../core/money';
+import { businessDate, isWholeSaleQuantity, scaled, ratio } from '../../core/money';
 import { apiError } from '../../core/api-error';
 
 interface Product { id: string; name_en: string; name_ar: string; barcode: string; sale_price_fils: number; }
 interface Customer { id: string; name_en: string; name_ar: string; prefix: string; products: Product[]; }
 interface Branch { id: string; customer_id: string; name_en: string; name_ar: string; }
 interface CartLine { p: Product; qty: number | null; quantityTouched: boolean; }
+interface CashLine { id: number; description: string; amount: number | null; }
 interface IssuedInvoice { id: string; number: string; }
 interface PendingSale { path: string; body: object; paymentMethod: string; key: string; }
 
 // The inventory-enabled register remains in pos.ts while suspended.
-@Component({ selector: 'app-pos', imports: [FormsModule, RouterLink, NgTemplateOutlet], templateUrl: './simple-pos.html', styleUrl: './simple-pos.css' })
+@Component({ selector: 'app-pos', imports: [FormsModule, RouterLink, NgTemplateOutlet], templateUrl: './simple-pos.html', styleUrls: ['./simple-pos.css', './simple-pos-cash.css'] })
 export class Pos {
   readonly i=inject(I18n);readonly api=inject(Api);readonly connection=inject(Connection);
   readonly customers=signal<Customer[]>([]);readonly availableBranches=signal<Branch[]>([]);readonly products=signal<Product[]>([]);
@@ -29,8 +30,15 @@ export class Pos {
   readonly cashPhoto=signal<File|null>(null);
   readonly cashPhotoError=signal('');
   readonly uploadingCashPhoto=signal(false);
-  cashDescription='';
-  cashAmount:number|null=null;
+  readonly cashMonthTotal=signal<number|null>(null);
+  readonly cashMonthLoading=signal(false);
+  readonly cashMonthError=signal('');
+  readonly maxCashLines=40;
+  readonly maxCashTotal=1_000_000_000;
+  cashMonth=businessDate().slice(0,7);
+  private cashMonthRequest=0;
+  private nextCashLineId=0;
+  cashLines=[this.emptyCashLine()];
   private uploadedCashPhotoId:string|null=null;
   readonly validQuantity=isWholeSaleQuantity;
   readonly invalidQuantity=computed(()=>this.cart().some(line=>!this.validQuantity(line.qty)));
@@ -93,11 +101,51 @@ export class Pos {
     this.error.set('');
     this.notice.set('');
     this.receipt.set(null);
+    if(cash)void this.loadCashMonth();
   }
 
-  cashAmountFils(){
-    if(this.cashAmount===null)return 0;
-    try{return scaled(this.cashAmount);}catch{return 0;}
+  async loadCashMonth(month=this.cashMonth){
+    this.cashMonth=month;
+    const request=++this.cashMonthRequest;
+    this.cashMonthTotal.set(null);
+    this.cashMonthError.set('');
+    const valid=/^\d{4}-(0[1-9]|1[0-2])$/.test(month);
+    this.cashMonthLoading.set(valid);
+    if(!valid)return;
+    try{
+      const params=new URLSearchParams({month});
+      const result=await firstValueFrom(this.api.get<{total_fils:number}>(`invoices/cash-sell/monthly-total?${params}`).pipe(timeout(20000)));
+      if(request===this.cashMonthRequest)this.cashMonthTotal.set(result.total_fils);
+    }catch(error){
+      if(request===this.cashMonthRequest)this.cashMonthError.set(apiError(error,this.i.text('Could not load Cash Sell totals.','تعذر تحميل إجمالي البيع النقدي.')));
+    }finally{
+      if(request===this.cashMonthRequest)this.cashMonthLoading.set(false);
+    }
+  }
+
+  private emptyCashLine():CashLine{
+    return {id:this.nextCashLineId++,description:'',amount:null};
+  }
+
+  addCashLine(){
+    if(!this.locked()&&this.cashLines.length<this.maxCashLines)this.cashLines.push(this.emptyCashLine());
+  }
+
+  removeCashLine(id:number){
+    if(!this.locked()&&this.cashLines.length>1)this.cashLines=this.cashLines.filter(line=>line.id!==id);
+  }
+
+  cashAmountFils(amount:number|null){
+    if(amount===null)return 0;
+    try{return scaled(amount);}catch{return 0;}
+  }
+
+  cashInvoiceTotal(){
+    return this.cashLines.reduce((sum,line)=>sum+this.cashAmountFils(line.amount),0);
+  }
+
+  cashLinesValid(){
+    return this.cashLines.every(line=>line.description.trim()&&this.cashAmountFils(line.amount)>0);
   }
 
   chooseCashPhoto(event:Event){
@@ -120,10 +168,8 @@ export class Pos {
   }
 
   private async cashSellBody(){
-    const description=this.cashDescription.trim();
-    if(!description)throw new Error(this.i.text('Enter a description for the cash sale.','أدخل وصفاً للبيع النقدي.'));
-    const amount=this.cashAmountFils();
-    if(!amount)throw new Error(this.i.text('Enter a positive amount with up to three decimal places.','أدخل مبلغاً موجباً بثلاث منازل عشرية كحد أقصى.'));
+    if(!this.cashLinesValid()||this.cashInvoiceTotal()>this.maxCashTotal)return null;
+    const items=this.cashLines.map(line=>({description:line.description.trim(),amount_fils:this.cashAmountFils(line.amount)}));
     const file=this.cashPhoto();
     if(file&&!this.uploadedCashPhotoId){
       this.uploadingCashPhoto.set(true);
@@ -136,7 +182,7 @@ export class Pos {
         return null;
       }finally{this.uploadingCashPhoto.set(false);}
     }
-    return {description,amount_fils:amount,...(this.uploadedCashPhotoId?{photo_file_id:this.uploadedCashPhotoId}:{})};
+    return {items,...(this.uploadedCashPhotoId?{photo_file_id:this.uploadedCashPhotoId}:{})};
   }
 
   private companySaleBody(){
@@ -167,7 +213,7 @@ export class Pos {
       const original=this.pending;
       const receipt=await firstValueFrom(this.api.post<IssuedInvoice>(original.path,original.body,original.key).pipe(timeout(20000)));
       this.pending=null;this.uncertain.set(false);this.receipt.set({...receipt,payment_method:original.paymentMethod});
-      if(cash){this.cashDescription='';this.cashAmount=null;this.clearCashPhoto();}
+      if(cash){this.cashLines=[this.emptyCashLine()];this.clearCashPhoto();void this.loadCashMonth();}
       else{this.cart.set([]);this.externalRef='';this.poNumber='';this.payment='on_account';this.paymentStatus='unpaid';}
       this.notice.set(this.i.text('Sale saved.','تم حفظ البيع.'));
     }catch(error:any){

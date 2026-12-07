@@ -119,6 +119,55 @@ def test_cash_sell_issues_paid_manual_invoices_with_an_independent_prefix(db, mo
             key: row for key, row in before.items() if key.startswith(collection + "/")}
 
 
+def test_cash_sell_month_totals_use_kuwait_dates_and_ignore_void_invoices(db, monkeypatch):
+    monkeypatch.setattr(operations, "get_db", lambda: db)
+    actor = {**ACTOR, "role": "admin"}
+    app.dependency_overrides[core.current_user] = lambda: actor
+    try:
+        with TestClient(app) as client:
+            route = "/invoices/cash-sell"
+            total_url = f"{route}/monthly-total"
+            items = [{"description": "  Bouquet  ", "amount_fils": 7250},
+                     {"description": "Gift wrap", "amount_fils": 175}]
+            rejected = client.post(route, json={"items": [*items, {"description": "Large order", "amount_fils": 1_000_000_000}]},
+                                   headers={"Idempotency-Key": "cash-multiple-too-large"})
+            assert rejected.status_code == 422
+            key = {"Idempotency-Key": "cash-multiple-lines"}
+            issued = client.post(route, json={"items": items}, headers=key)
+            assert issued.status_code == 201, issued.text
+            invoice = issued.json()
+            detail = client.get(f'/invoices/{invoice["id"]}').json()
+            assert invoice["number"] == "CS#01" and invoice["total_fils"] == 7425
+            assert [line["name_en"] for line in detail["lines"]] == ["Bouquet", "Gift wrap"]
+            assert [line["total_fils"] for line in detail["lines"]] == [7250, 175]
+            assert len({line["product_id"] for line in detail["lines"]}) == 2
+            assert client.post(route, json={"items": items}, headers=key).json() == invoice
+
+            def legacy(suffix):
+                response = client.post(route, json={"description": suffix, "amount_fils": 500},
+                                       headers={"Idempotency-Key": f"cash-month-{suffix}"})
+                assert response.status_code == 201, response.text
+                return response.json()["id"]
+
+            next_month, cancelled, deleted = [legacy(suffix) for suffix in ("next", "cancelled", "deleted")]
+            company = issue(key="company-cash-payment-excluded")["id"]
+            for ident in (invoice["id"], cancelled, deleted, company):
+                db.collection("invoices").document(ident).update({"created_at": datetime(2025, 12, 31, 20, 59, tzinfo=timezone.utc)})
+            db.collection("invoices").document(next_month).update({"created_at": datetime(2025, 12, 31, 21, tzinfo=timezone.utc)})
+            assert client.post(f"/invoices/{cancelled}/cancel", json={"reason": "Voided cash sale"},
+                               headers={"Idempotency-Key": "cancel-cash-month"}).status_code == 200
+            assert client.post(f"/invoices/{deleted}/delete", json={"reason": "Remove cash sale", "expected_revision": 0},
+                               headers={"Idempotency-Key": "delete-cash-month"}).status_code == 200
+            assert client.get(total_url, params={"month": "2025-12"}).json() == {"month": "2025-12", "total_fils": 7425}
+            assert client.get(total_url, params={"month": "2026-01"}).json() == {"month": "2026-01", "total_fils": 500}
+            assert client.get(total_url, params={"month": "2025-11"}).json() == {"month": "2025-11", "total_fils": 0}
+            assert client.get(total_url, params={"month": "2025-13"}).status_code == 422
+            actor = {"id": "unscoped-employee", "role": "employee", "channel_ids": ["store"]}
+            assert client.get(total_url).status_code == 403
+    finally:
+        app.dependency_overrides.pop(core.current_user, None)
+
+
 def test_wholesale_still_requires_a_company_without_consuming_a_number(db):
     before = deepcopy(db.data)
     with pytest.raises(HTTPException) as error:

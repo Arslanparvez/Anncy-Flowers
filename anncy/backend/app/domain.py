@@ -77,10 +77,24 @@ class Sale(InvoicePricing):
         return self
 
 
-class CashSell(Input):
+class CashSellLine(Input):
     description: str = Field(min_length=1, max_length=500)
     amount_fils: Annotated[StrictInt, Field(gt=0, le=1_000_000_000)]
+
+
+class CashSell(CashSellLine):
     photo_file_id: Id | None = None
+
+
+class CashSellItems(Input):
+    items: list[CashSellLine] = Field(min_length=1, max_length=40)
+    photo_file_id: Id | None = None
+
+    @model_validator(mode="after")
+    def check_total(self):
+        if sum(item.amount_fils for item in self.items) > 1_000_000_000:
+            raise ValueError("Cash Sell invoice total cannot exceed 1,000,000 KWD")
+        return self
 
 
 class InvoiceEdit(Input):

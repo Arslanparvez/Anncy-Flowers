@@ -125,7 +125,7 @@ def execute(action: str, body: d.Input, actor: dict, idempotency_key: str, callb
     payload = body.model_dump(mode="json")
     if isinstance(body, d.CustomerPayment) and payload.get("receipt_file_id") is None:
         payload.pop("receipt_file_id", None)
-    if isinstance(body, d.CashSell) and payload.get("photo_file_id") is None:
+    if isinstance(body, (d.CashSell, d.CashSellItems)) and payload.get("photo_file_id") is None:
         payload.pop("photo_file_id", None)
     if isinstance(body, d.InvoiceEdit) and body.invoice_date is None:
         payload.pop("invoice_date", None)
@@ -313,7 +313,7 @@ def sale(work: Work, body: d.Sale):
     return _write_invoice(work, record, counter_id, external_key)
 
 
-def cash_sell(work: Work, body: d.CashSell):
+def cash_sell(work: Work, body: d.CashSell | d.CashSellItems):
     from .invoice_prefixes import reserve
 
     company = pos_catalogue.COMPANY
@@ -332,12 +332,14 @@ def cash_sell(work: Work, body: d.CashSell):
     counter_id = "cash-sell"
     counter = work.read("invoice_counters", counter_id, required=False) or {}
     value = counter.get("last_value", 0) + 1
-    amount = body.amount_fils
-    line = {
-        "product_id": "cash-sell-description", "name_en": body.description, "name_ar": "", "barcode": "", "unit": "piece",
-        "qty_milli": 1000, "unit_price_fils": amount, "gross_fils": amount, "total_fils": amount,
+    items = body.items if isinstance(body, d.CashSellItems) else [body]
+    lines = [{
+        "product_id": f"cash-sell-description-{index + 1}" if index else "cash-sell-description",
+        "name_en": item.description, "name_ar": "", "barcode": "", "unit": "piece", "qty_milli": 1000,
+        "unit_price_fils": item.amount_fils, "gross_fils": item.amount_fils, "total_fils": item.amount_fils,
         "discount_fils": 0, "cost_fils": 0,
-    }
+    } for index, item in enumerate(items)]
+    amount = sum(item.amount_fils for item in items)
     record = {
         "number": f"{prefix}#{value:02d}", "prefix": prefix, "sequence": value, "status": "active", "cash_sell": True,
         "channel_id": company["id"], "branch_id": None, "customer_id": None, "warehouse_id": None,
@@ -345,7 +347,7 @@ def cash_sell(work: Work, body: d.CashSell):
         "company_name_en": company["name_en"], "company_name_ar": company["name_ar"],
         "channel_name_en": company["name_en"], "channel_name_ar": company["name_ar"],
         "branch_name_en": "", "branch_name_ar": "", "customer_name_en": "Cash Sell", "customer_name_ar": "بيع نقدي",
-        "lines": [line], "subtotal_fils": amount, "total_fils": amount, "discount_fils": 0, "discount_bps": 0,
+        "lines": lines, "subtotal_fils": amount, "total_fils": amount, "discount_fils": 0, "discount_bps": 0,
         "discount_type": "none", "cost_fils": 0, "commission_fils": 0, "payment_method": "cash",
         "po_number": None, "external_ref": None, "local_ref": None, "tax_enabled": False,
     }

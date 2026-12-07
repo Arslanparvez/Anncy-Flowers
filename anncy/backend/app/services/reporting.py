@@ -30,6 +30,24 @@ def read_sources(collection, start, end, field="created_at"):
     return result
 
 
+def cash_sell_total(db, lower, upper):
+    query = db.collection("invoices").where("created_at", ">=", lower).where("created_at", "<", upper)
+    amounts = {}
+    for snapshot in query.select(["cash_sell", "status", "total_fils"]).stream():
+        invoice = snapshot.to_dict()
+        if invoice.get("cash_sell") is True and invoice.get("status", "active") == "active":
+            amounts[snapshot.id] = invoice["total_fils"]
+    if not amounts:
+        return 0
+    states = db.collection("invoice_state")
+    references = [states.document(ident) for ident in amounts]
+    for snapshot in db.get_all(references, field_paths=["cancelled", "deleted"]):
+        state = snapshot.to_dict() or {}
+        if state.get("cancelled") or state.get("deleted"):
+            amounts.pop(snapshot.id)
+    return sum(amounts.values())
+
+
 def summarize(invoices, cancellations, returns, expenses, damage):
     def total(records, field):
         return sum(record.get(field, 0) for record in records)

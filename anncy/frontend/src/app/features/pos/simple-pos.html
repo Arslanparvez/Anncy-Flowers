@@ -11,21 +11,45 @@
 </div>
 
 @if(cashMode()){
+  <div class="cash-sale-layout">
   <section class="register-panel cash-sale-panel">
-    <div class="register-panel-heading"><div class="panel-title"><div><h2>{{i.text('Cash Sell','بيع نقدي')}}</h2></div></div></div>
+    <div class="register-panel-heading">
+      <div class="panel-title"><h2>{{i.text('Cash Sell','بيع نقدي')}}</h2></div>
+      <button type="button" class="ghost" [disabled]="locked()||cashLines.length>=maxCashLines" (click)="addCashLine()">{{i.text('Add item','إضافة صنف')}}</button>
+    </div>
+    @let invoiceTotal = cashInvoiceTotal();
     <form class="cash-sale-form" #cashForm="ngForm" (ngSubmit)="(uncertain()||cashForm.valid)&&complete()">
-      <label>{{i.text('Description','الوصف')}}<input name="cash-description" [(ngModel)]="cashDescription" [disabled]="locked()" maxlength="500" required></label>
-      <label>{{i.text('Amount (KWD)','المبلغ (د.ك)')}}<input name="cash-amount" type="number" inputmode="decimal" min="0.001" max="1000000" step="0.001" [(ngModel)]="cashAmount" [disabled]="locked()" [attr.aria-describedby]="cashAmount!==null&&!cashAmountFils()?'cash-amount-error':null" placeholder="0.000" required></label>
-      @if(cashAmount!==null&&!cashAmountFils()){
-        <p id="cash-amount-error" class="quantity-error" role="status">{{i.text('Enter a positive amount with up to three decimal places.','أدخل مبلغاً موجباً بثلاث منازل عشرية كحد أقصى.')}}</p>
+      @for(line of cashLines;track line.id;let index=$index){
+        @let invalidAmount = line.amount!==null&&!cashAmountFils(line.amount);
+        <div class="cash-sale-line">
+          <label>{{i.text('Description','الوصف')}}<input [name]="'cash-description-'+line.id" [(ngModel)]="line.description" [disabled]="locked()" maxlength="500" required></label>
+          <label>{{i.text('Price (KWD)','السعر (د.ك)')}}<input [name]="'cash-amount-'+line.id" type="number" inputmode="decimal" min="0.001" max="1000000" step="0.001" [(ngModel)]="line.amount" [disabled]="locked()" [attr.aria-describedby]="invalidAmount?'cash-amount-error-'+line.id:null" placeholder="0.000" required></label>
+          @if(cashLines.length>1){<button type="button" class="ghost cash-remove-item" [disabled]="locked()" [attr.aria-label]="i.text('Remove item','إزالة الصنف')+' '+(index+1)" (click)="removeCashLine(line.id)">{{i.text('Remove','إزالة')}}</button>}
+          @if(invalidAmount){<p [id]="'cash-amount-error-'+line.id" class="quantity-error" role="status">{{i.text('Enter a positive price with up to three decimal places.','أدخل سعراً موجباً بثلاث منازل عشرية كحد أقصى.')}}</p>}
+        </div>
       }
       <label>{{i.text('Product photo (optional)','صورة المنتج (اختياري)')}}<input name="cash-photo" type="file" accept="image/jpeg,image/png,image/webp" [disabled]="locked()" (change)="chooseCashPhoto($event)"></label>
       @if(cashPhoto();as photo){<div class="row"><bdi style="overflow-wrap:anywhere">{{photo.name}}</bdi><button type="button" class="ghost" [disabled]="locked()" (click)="clearCashPhoto()">{{i.text('Remove photo','إزالة الصورة')}}</button></div>}
       @if(cashPhotoError()){<p class="quantity-error" role="alert">{{cashPhotoError()}}</p>}
-      <button type="submit" class="primary full complete-sale" [disabled]="saving()||(!uncertain()&&(cashForm.invalid||!cashDescription.trim()||!cashAmountFils()))">{{uploadingCashPhoto()?i.text('Uploading product photo…','جار رفع صورة المنتج…'):saving()?i.text('Saving…','جار الحفظ…'):uncertain()?i.text('Retry original sale','إعادة محاولة البيع الأصلي'):i.text('Create cash invoice','إنشاء فاتورة نقدية')}}</button>
+      <div class="row cash-invoice-total"><span>{{i.text('Invoice total','إجمالي الفاتورة')}}</span><strong><bdi>{{i.amount(invoiceTotal)}}</bdi></strong></div>
+      @if(invoiceTotal>maxCashTotal){<p class="quantity-error" role="alert">{{i.text('The invoice total cannot exceed 1,000,000 KWD.','لا يمكن أن يتجاوز إجمالي الفاتورة 1,000,000 د.ك.')}}</p>}
+      <button type="submit" class="primary full complete-sale" [disabled]="saving()||(!uncertain()&&(cashForm.invalid||!cashLinesValid()||invoiceTotal>maxCashTotal))">{{uploadingCashPhoto()?i.text('Uploading product photo…','جار رفع صورة المنتج…'):saving()?i.text('Saving…','جار الحفظ…'):uncertain()?i.text('Retry original sale','إعادة محاولة البيع الأصلي'):i.text('Create cash invoice','إنشاء فاتورة نقدية')}}</button>
     </form>
     <ng-container [ngTemplateOutlet]="saleFeedback"></ng-container>
   </section>
+  <section class="register-panel cash-month-panel" aria-labelledby="cash-month-title">
+    <div class="register-panel-heading"><div class="panel-title"><h2 id="cash-month-title">{{i.text('Monthly Cash Sell total','إجمالي البيع النقدي الشهري')}}</h2></div></div>
+    <label>{{i.text('Month','الشهر')}}<input type="month" name="cash-month" [ngModel]="cashMonth" (ngModelChange)="loadCashMonth($event)"></label>
+    @if(cashMonthError()){
+      <p class="report-error" role="alert">{{cashMonthError()}}</p>
+      <button type="button" class="ghost" (click)="loadCashMonth()">{{i.text('Retry','إعادة المحاولة')}}</button>
+    }@else if(cashMonthLoading()){
+      <p class="muted" role="status">{{i.text('Loading sales total…','جار تحميل إجمالي المبيعات…')}}</p>
+    }@else if(cashMonthTotal()!==null){
+      <p class="cash-month-total" role="status"><bdi>{{i.amount(cashMonthTotal()!)}}</bdi></p>
+    }
+  </section>
+  </div>
 }@else{
 @if(catalogueError()){<div class="report-error" role="alert">{{catalogueError()}} <button type="button" class="ghost" [disabled]="loading()" (click)="initialize()">{{i.text('Retry','إعادة المحاولة')}}</button></div>}
 <section class="scope-bar sale-context" [attr.aria-label]="i.text('Sale customer','عميل البيع')">

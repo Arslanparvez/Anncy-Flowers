@@ -62,17 +62,15 @@ interface InvoiceConfirmation {
     </div>
     @if(inv.cash_sell){
       <div class="table-scroll"><table class="invoice-line-table"><thead><tr><th>{{i.text('Description','الوصف')}}</th><th>{{i.text('Amount','المبلغ')}}</th></tr></thead><tbody>
-        @for(line of inv.lines;track line.product_id){<tr><td dir="auto" style="overflow-wrap:anywhere">
-          {{i.name(line)}}
-          @if(cashPhotoUrl();as url){
-            <img [src]="url" [alt]="i.text('Product photo','صورة المنتج')" style="display:block;max-width:min(160px,100%);max-height:128px;margin-top:10px" (load)="finishCashPhoto(url,true)" (error)="finishCashPhoto(url,false)">
-          }
-          @if(cashPhotoLoading()){<small class="block muted no-print" role="status">{{i.text('Loading product photo…','جار تحميل صورة المنتج…')}}</small>}
-          @if(cashPhotoError()){
-            <div class="no-print"><small class="block" role="status">{{cashPhotoError()}}</small><button type="button" class="ghost" (click)="loadCashPhoto()">{{i.text('Retry photo','إعادة تحميل الصورة')}}</button></div>
-          }
-        </td><td><bdi>{{i.amount(line.total_fils)}}</bdi></td></tr>}
+        @for(line of inv.lines;track line.product_id){<tr><td dir="auto" style="overflow-wrap:anywhere">{{i.name(line)}}</td><td><bdi>{{i.amount(line.total_fils)}}</bdi></td></tr>}
       </tbody></table></div>
+      @if(cashPhotoUrl();as url){
+        <img [src]="url" [alt]="i.text('Product photo','صورة المنتج')" style="display:block;max-width:min(160px,100%);max-height:128px;margin-block-start:12px;break-inside:avoid" (load)="finishCashPhoto(url,true)" (error)="finishCashPhoto(url,false)">
+      }
+      @if(cashPhotoLoading()){<small class="block muted no-print" role="status">{{i.text('Loading product photo…','جار تحميل صورة المنتج…')}}</small>}
+      @if(cashPhotoError()){
+        <div class="no-print"><small class="block" role="status">{{cashPhotoError()}}</small><button type="button" class="ghost" (click)="loadCashPhoto()">{{i.text('Retry photo','إعادة تحميل الصورة')}}</button></div>
+      }
     }@else{
       <div class="table-scroll"><table class="invoice-line-table"><thead><tr><th>{{i.text('Product','المنتج')}}</th><th>{{i.text('Quantity','الكمية')}}</th><th>{{i.text('Unit price','سعر الوحدة')}}</th><th>{{i.text('Discount','الخصم')}}</th><th>{{i.text('Total','الإجمالي')}}</th></tr></thead><tbody>@for(line of inv.lines;track line.product_id){<tr><td><b>{{i.name(line)}}</b><small class="block"><bdi>{{line.barcode}}</bdi></small></td><td><bdi>{{qty(line.qty_milli)}}</bdi></td><td><bdi>{{i.amount(line.unit_price_fils)}}</bdi></td><td><bdi>{{i.amount(line.discount_fils)}}</bdi></td><td><bdi>{{i.amount(line.total_fils)}}</bdi></td></tr>}</tbody></table></div>
     }
