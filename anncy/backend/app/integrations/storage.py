@@ -141,6 +141,7 @@ def create_download(
     *,
     allow_linked_product_image: bool = False,
     allow_linked_invoice_proof: bool = False,
+    allow_linked_expense_receipt: bool = False,
     return_receipt_group_id: str | None = None,
     cash_sell_invoice_id: str | None = None,
 ) -> dict[str, Any]:
@@ -152,6 +153,9 @@ def create_download(
         raise HTTPException(status_code=409, detail="File is not available for download")
     linked_product_image = allow_linked_product_image and record.get("purpose") == "product_image"
     linked_invoice_proof = allow_linked_invoice_proof and record.get("purpose") == "invoice_receipt_proof"
+    linked_expense_receipt = allow_linked_expense_receipt and record.get("purpose") == "expense_receipt"
+    if allow_linked_expense_receipt and not linked_expense_receipt:
+        raise HTTPException(404, "Expense receipt not found")
     linked_return_receipt = return_receipt_group_id is not None
     if linked_return_receipt and (record.get("purpose") != "goods_return_receipt"
                                   or record.get("return_group_id") != return_receipt_group_id):
@@ -161,9 +165,9 @@ def create_download(
         raise HTTPException(404, "Product photo not found")
     if (record.get("uploaded_by") != actor["id"]
             and actor.get("role") not in ("owner", "accountant")
-            and not (linked_product_image or linked_invoice_proof or linked_return_receipt or linked_cash_photo)):
+            and not (linked_product_image or linked_invoice_proof or linked_expense_receipt or linked_return_receipt or linked_cash_photo)):
         raise HTTPException(status_code=403, detail="Not authorized to download this file")
-    inline = linked_invoice_proof or linked_return_receipt or linked_cash_photo or record.get("purpose") == "product_image"
+    inline = linked_invoice_proof or linked_expense_receipt or linked_return_receipt or linked_cash_photo or record.get("purpose") == "product_image"
     try:
         url = get_r2_client().generate_presigned_url(
             "get_object",

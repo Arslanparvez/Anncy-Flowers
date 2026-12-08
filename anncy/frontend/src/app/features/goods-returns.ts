@@ -6,6 +6,7 @@ import { Api } from '../core/api.service';
 import { I18n } from '../core/i18n.service';
 import { apiError } from '../core/api-error';
 import { businessDate, formatQuantity, isWholeSaleQuantity } from '../core/money';
+import { openReceipt } from '../core/open-receipt';
 
 interface ReturnProduct { id: string; name_en: string; name_ar?: string; sale_price_fils: number }
 interface ReturnCompany { id: string; name_en: string; name_ar?: string; products: ReturnProduct[] }
@@ -206,22 +207,12 @@ export class GoodsReturns {
   async viewReceipt(record: ReturnRecord) {
     if (this.openingReceipt() || !record.receipt_filename) return;
     this.downloadError.set(null);
-    const tab = window.open('', '_blank');
-    if (!tab) {
-      this.downloadError.set({id:record.id,message:this.i.text('Allow pop-ups for this site and try opening the receipt again.','اسمح بالنوافذ المنبثقة لهذا الموقع ثم حاول فتح الإيصال مرة أخرى.')});
-      return;
-    }
-    tab.opener = null;
-    tab.document.title = record.receipt_filename;
-    tab.document.body?.append(this.i.text('Opening return receipt…','جار فتح إيصال المرتجع…'));
     this.openingReceipt.set(record.id);
     try {
-      const result = await firstValueFrom(this.api.get<{download_url:string}>(
+      await openReceipt(this.i, () => firstValueFrom(this.api.get<{download_url:string}>(
         `company-returns/${encodeURIComponent(record.id)}/receipt/download-url`,
-      ).pipe(timeout(20000)));
-      if (!tab.closed) tab.location.replace(result.download_url);
+      ).pipe(timeout(20000))), record.receipt_filename);
     } catch (error) {
-      tab.close();
       this.downloadError.set({id:record.id,message:apiError(error,this.i.text('Could not open the return receipt.','تعذر فتح إيصال المرتجع.'))});
     } finally {
       this.openingReceipt.set(null);

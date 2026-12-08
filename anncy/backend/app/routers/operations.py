@@ -222,6 +222,16 @@ def delete_expense(expense_id: d.Id, body: d.RecordRevision, idempotency_key: Ke
     return l.execute(f"expense.delete:{expense_id}", body, user, idempotency_key, l.delete_expense(expense_id))
 
 
+@router.get("/expenses/{expense_id}/receipt/download-url")
+def expense_receipt(expense_id: d.Id, user=Depends(current_user)):
+    from ..integrations.storage import create_download
+
+    file_id = document("expenses", expense_id).get("receipt_file_id")
+    if not file_id:
+        raise HTTPException(404, "Expense receipt not found")
+    return create_download(file_id, user, allow_linked_expense_receipt=True)
+
+
 @router.get("/expense-vendors")
 def expense_vendors(user=Depends(current_user)):
     del user

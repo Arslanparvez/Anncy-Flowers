@@ -6,6 +6,7 @@ import { Api } from '../core/api.service';
 import { I18n } from '../core/i18n.service';
 import { businessDate, scaled } from '../core/money';
 import { apiError } from '../core/api-error';
+import { openReceipt } from '../core/open-receipt';
 
 interface Vendor { id: string; name: string; }
 interface ExpenseFilters { start: string; end: string; vendor_id: string; category: string; }
@@ -45,6 +46,8 @@ export class Expenses {
   readonly listError=signal('');
   readonly exporting=signal(false);
   readonly exportError=signal('');
+  readonly openingReceipt=signal<string|null>(null);
+  readonly receiptOpenError=signal<{id:string;message:string}|null>(null);
   readonly error=signal('');
   readonly message=signal('');
   readonly busy=signal(false);
@@ -162,6 +165,19 @@ export class Expenses {
         : error;
       this.exportError.set(apiError(response,fallback));
     }finally{this.exporting.set(false);}
+  }
+
+  async viewReceipt(row:ExpenseRecord){
+    if(this.openingReceipt()||!row.receipt_file_id)return;
+    this.openingReceipt.set(row.id);
+    this.receiptOpenError.set(null);
+    try{
+      await openReceipt(this.i, () => firstValueFrom(this.api.get<{download_url:string}>(
+        `expenses/${encodeURIComponent(row.id)}/receipt/download-url`,
+      ).pipe(timeout(20000))));
+    }catch(error){
+      this.receiptOpenError.set({id:row.id,message:apiError(error,this.i.text('Could not open the expense receipt.','تعذر فتح إيصال المصروف.'))});
+    }finally{this.openingReceipt.set(null);}
   }
 
   openDelete(dialog:HTMLDialogElement,row:ExpenseRecord){

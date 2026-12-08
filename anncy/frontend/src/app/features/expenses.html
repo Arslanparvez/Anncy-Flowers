@@ -68,18 +68,24 @@
     @if(listError()){<div class="report-error expense-list-message" role="alert">{{listError()}}</div>}
     @if(exportError()){<div class="report-error expense-list-message" role="alert">{{exportError()}}</div>}
     @if(rangeChanged()){<p class="expense-range-note" role="status">{{i.text('Select Show expenses to apply the changed filters.','اضغط عرض المصروفات لتطبيق الفلاتر الجديدة.')}}</p>}
-    <div class="table-scroll"><table class="mobile-records"><thead><tr><th>{{i.text('Date','التاريخ')}}</th><th>{{i.text('Vendor','المورد')}}</th><th>{{i.text('Invoice / Bill ID','رقم الفاتورة')}}</th><th class="expense-money">{{i.text('Amount','المبلغ')}}</th><th><span class="sr-only">{{i.text('Actions','الإجراءات')}}</span></th></tr></thead><tbody>
+    <div class="table-scroll"><table class="mobile-records"><thead><tr><th>{{i.text('Date','التاريخ')}}</th><th>{{i.text('Vendor','المورد')}}</th><th>{{i.text('Invoice / Bill ID','رقم الفاتورة')}}</th><th class="expense-money">{{i.text('Amount','المبلغ')}}</th><th>{{i.text('Receipt','الإيصال')}}</th><th><span class="sr-only">{{i.text('Actions','الإجراءات')}}</span></th></tr></thead><tbody>
       @for(row of rows();track row.id){@let editingRow = editing()?.id === row.id;<tr>
         <td class="expense-date" [attr.data-label]="i.text('Date','التاريخ')"><bdi>{{row.date}}</bdi></td>
         <td class="expense-vendor" [attr.data-label]="i.text('Vendor','المورد')">{{row.vendor_name||'—'}}</td>
         <td class="expense-bill" [attr.data-label]="i.text('Invoice / Bill ID','رقم الفاتورة')"><bdi>{{row.bill_id||'—'}}</bdi></td>
         <td class="expense-money" [attr.data-label]="i.text('Amount','المبلغ')"><bdi>{{i.amount(row.amount_fils)}}</bdi></td>
+        <td [attr.data-label]="i.text('Receipt','الإيصال')">
+          @if(row.receipt_file_id){
+            <button type="button" class="expense-receipt-link" [disabled]="!!openingReceipt()" [attr.aria-label]="i.text('View receipt for ','عرض إيصال ')+(row.bill_id||row.description||row.date)" (click)="viewReceipt(row)">{{openingReceipt()===row.id?i.text('Opening…','جار الفتح…'):i.text('View receipt','عرض الإيصال')}}</button>
+            @if(receiptOpenError();as failure){@if(failure.id===row.id){<p class="expense-receipt-error" role="alert">{{failure.message}}</p>}}
+          }@else{<span class="muted">—</span>}
+        </td>
         <td class="record-actions"><div class="expense-row-actions">
           <button type="button" class="ghost expense-edit-button" [disabled]="locked()||(!!editing()&&!editingRow)" [attr.aria-label]="(editingRow?i.text('Cancel edit for expense ','إلغاء تعديل المصروف '):i.text('Edit expense ','تعديل المصروف '))+(row.bill_id||row.description||row.date)" (click)="toggleEdit(row,expenseHeading)">{{editingRow?i.text('Cancel','إلغاء'):i.text('Edit','تعديل')}}</button>
           <button type="button" class="ghost expense-delete-icon" [disabled]="locked()||!!editing()" [attr.aria-label]="i.text('Delete expense ','حذف المصروف ')+(row.bill_id||row.description||row.date)" [attr.title]="i.text('Delete expense','حذف المصروف')" (click)="openDelete(expenseDelete,row)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16m-14 0 1 14h10l1-14M9 7V4h6v3m-5 4v6m4-6v6"/></svg></button>
         </div></td>
       </tr>}
-      @empty{<tr><td colspan="5" class="empty-report"><div class="expense-empty"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3ZM9 7h6M9 11h6M9 15h3"/></svg></span><h3>{{loading()?i.text('Loading expenses…','جار تحميل المصروفات…'):hasLoaded()?i.text('No matching expenses','لا توجد مصروفات مطابقة'):i.text('Your expense records','سجل مصروفاتك')}}</h3><p>{{loading()?i.text('Your records will appear here shortly.','ستظهر سجلاتك هنا قريباً.'):hasLoaded()?i.text('Choose different filters, or add an expense.','اختر فلاتر أخرى أو أضف مصروفاً.'):i.text('Select Show expenses to load records.','اضغط عرض المصروفات لتحميل السجلات.')}}</p></div></td></tr>}
+      @empty{<tr><td colspan="6" class="empty-report"><div class="expense-empty"><span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2V3ZM9 7h6M9 11h6M9 15h3"/></svg></span><h3>{{loading()?i.text('Loading expenses…','جار تحميل المصروفات…'):hasLoaded()?i.text('No matching expenses','لا توجد مصروفات مطابقة'):i.text('Your expense records','سجل مصروفاتك')}}</h3><p>{{loading()?i.text('Your records will appear here shortly.','ستظهر سجلاتك هنا قريباً.'):hasLoaded()?i.text('Choose different filters, or add an expense.','اختر فلاتر أخرى أو أضف مصروفاً.'):i.text('Select Show expenses to load records.','اضغط عرض المصروفات لتحميل السجلات.')}}</p></div></td></tr>}
     </tbody></table></div>
     <div class="expense-records-footer"><span>{{i.text('Amounts shown in Kuwaiti dinars','المبالغ المعروضة بالدينار الكويتي')}}</span>@if(cursor()){<button type="button" class="ghost" [disabled]="loading()||!!editing()" (click)="load(true)">{{i.text('Load more','تحميل المزيد')}}</button>}</div>
   </section>

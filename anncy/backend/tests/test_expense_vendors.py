@@ -1,6 +1,7 @@
 from copy import deepcopy
 from datetime import datetime, timezone
 from io import BytesIO
+from unittest.mock import Mock
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app import core
 from app.demo_store import MemoryDB, atomic
+from app.integrations import storage
 from app.main import app
 from app.routers import operations
 from app.services import ledger
@@ -104,6 +106,32 @@ def test_edit_expense_keeps_identity_and_receipt_and_updates_filtered_totals(cli
     assert row["bill_id"] == "BILL-42" and row["receipt_file_id"] == file_id
     assert row["actor_uid"] == original["actor_uid"] and db.data[f"expenses/{expense_id}"]["created_at"] == original["created_at"]
     assert client.get("/records/expenses", params={**params, "vendor_id": "uni-party"}).json()["items"] == []
+
+
+def test_expense_receipt_opens_inline_for_signed_in_expense_viewers(client, monkeypatch):
+    client, db = client
+    monkeypatch.setattr(storage, "get_db", lambda: db)
+    r2 = Mock()
+    r2.generate_presigned_url.return_value = "https://private.invalid/expense-receipt.pdf"
+    monkeypatch.setattr(storage, "get_r2_client", lambda: r2)
+    file_id = "expense-receipt-original"
+    file = db.collection("file_metadata").document(file_id)
+    file.set({"purpose": "expense_receipt", "status": "ready", "uploaded_by": "expense-test-user",
+              "bucket": "private-test", "object_key": "expense_receipt/sample", "content_type": "application/pdf"})
+    saved = post_expense(client, "expense-with-inline-receipt", receipt_file_id=file_id).json()
+    plain = post_expense(client, "expense-without-inline-receipt").json()
+    path = f"/expenses/{saved['id']}/receipt/download-url"
+    app.dependency_overrides.pop(core.current_user)
+    assert client.get(path).status_code == 401
+    app.dependency_overrides[core.current_user] = lambda: {"id": "expense-test-coworker", "role": "employee", "access_mode": "mvp"}
+    assert client.get(f"/uploads/{file_id}/download-url").status_code == 403
+    assert client.get(f"/expenses/{plain['id']}/receipt/download-url").status_code == 404
+    assert client.get(path).json()["download_url"] == "https://private.invalid/expense-receipt.pdf"
+    assert r2.generate_presigned_url.call_args.kwargs["Params"]["ResponseContentDisposition"] == "inline"
+
+    file.update({"purpose": "payment_receipt"})
+    assert client.get(path).status_code == 404
+    r2.generate_presigned_url.assert_called_once()
 
 
 def test_employee_deletes_expense_from_totals_and_keeps_recovery_record(client):

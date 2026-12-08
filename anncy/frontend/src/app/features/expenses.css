@@ -31,6 +31,8 @@
 @media(max-width:640px){.expense-range{grid-template-columns:repeat(2,minmax(0,1fr))}.expense-range label:first-child,.expense-range .ghost{grid-column:1/-1}.expense-records table.mobile-records{min-width:0}.expense-vendor,.expense-bill{max-width:none}}
 
 .expense-edit-button { min-height: 36px; padding: 6px 11px; }
+.expense-receipt-link { background: transparent; border: 0; color: var(--forest); min-height: 36px; padding: 4px 0; text-decoration: underline; }
+.expense-receipt-error { color: #aa554d; margin: 0; overflow-wrap: anywhere; }
 .expense-row-actions { display: flex; gap: 6px; }
 .expense-delete-icon { display: grid; place-items: center; width: 36px; min-height: 36px; padding: 0; color: #a53232; }
 .expense-delete-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; }
