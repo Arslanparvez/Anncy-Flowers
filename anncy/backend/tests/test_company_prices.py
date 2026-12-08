@@ -197,3 +197,60 @@ def test_authenticated_price_api_renames_a_product_without_changing_its_price(db
         app.dependency_overrides.pop(core.current_user, None)
     with TestClient(app) as client:
         assert client.post(path, json=payload, headers=headers).status_code in {401, 403}
+
+
+def test_catalogue_addition_and_deletion_work_from_an_empty_company(db):
+    company = pos_catalogue.customer("anncy-saad", db)
+    company["products"] = []
+    db.collection(pos_catalogue.CATALOGUE_COLLECTION).document(company["id"]).set(company)
+    path = f"/pos/companies/{company['id']}/prices"
+    addition = {"name_en": "  Flower Basket  ", "name_ar": "سلة زهور", "barcode": "0007412", "sale_price_fils": 1750}
+    app.dependency_overrides[core.current_user] = lambda: {**ACTOR, "role": "admin"}
+    try:
+        with TestClient(app) as client:
+            headers = {"Idempotency-Key": "add-product-to-empty-catalogue"}
+            response = client.post(path, json={"additions": [addition]}, headers=headers)
+            assert response.status_code == 200, response.text
+            item = response.json()["products"][0]
+            assert (item["name_en"], item["name_ar"], item["barcode"], item["sale_price_fils"]) == (
+                "Flower Basket", "سلة زهور", "0007412", 1750)
+            assert client.post(path, json={"additions": [addition]}, headers=headers).json() == response.json()
+            invoice = ledger.execute("invoice.create", d.Sale(customer_id=company["id"], payment_method="cash",
+                items=[d.SaleItem(product_id=item["id"], qty_milli=1000)]), ACTOR, "sale-with-added-product", ledger.sale)
+            invoice_path = f"invoices/{invoice['id']}"
+            issued = deepcopy(db.data[invoice_path])
+
+            delete = {"product_id": item["id"], "expected_name_en": item["name_en"], "expected_name_ar": item["name_ar"],
+                      "expected_price_fils": item["sale_price_fils"]}
+            headers = {"Idempotency-Key": "delete-existing-company-product"}
+            stale = client.post(path, json={"deletions": [{**delete, "expected_price_fils": 42}]}, headers=headers)
+            assert stale.status_code == 409
+            deleted = client.post(path, json={"deletions": [delete]}, headers=headers)
+            assert deleted.status_code == 200 and deleted.json()["products"] == []
+            assert client.post(path, json={"deletions": [delete]}, headers=headers).json() == deleted.json()
+            assert db.data[invoice_path] == issued
+    finally:
+        app.dependency_overrides.pop(core.current_user, None)
+    assert pos_catalogue.customer(company["id"], db)["products"] == []
+    assert any(row.to_dict().get("removed_products") == [item] for row in db.collection("pos_company_price_changes").stream())
+    with pytest.raises(HTTPException) as error:
+        ledger.execute("invoice.create", d.Sale(customer_id=company["id"], payment_method="cash",
+            items=[d.SaleItem(product_id=item["id"], qty_milli=1000)]), ACTOR, "sale-with-removed-product", ledger.sale)
+    assert error.value.status_code == 422
+
+
+def test_batch_product_changes_reject_duplicate_barcodes_without_removing_existing_products(db):
+    original = pos_catalogue.customer("anncy-trolley", db)["products"]
+    remove, keep = original[:2]
+    delete = {"product_id": remove["id"], "expected_name_en": remove["name_en"], "expected_name_ar": remove["name_ar"],
+              "expected_price_fils": remove["sale_price_fils"]}
+    invalid = {"deletions": [delete], "additions": [{"name_en": "New Roses", "barcode": keep["barcode"], "sale_price_fils": 1500}]}
+    with pytest.raises(HTTPException) as error:
+        save(CompanyPrices(**invalid))
+    assert error.value.status_code == 422
+    assert pos_catalogue.customer("anncy-trolley", db)["products"] == original
+    replacement = {**invalid["additions"][0], "name_en": remove["name_en"], "barcode": remove["barcode"]}
+    updated = save(CompanyPrices(products=prices().products, deletions=[delete], additions=[replacement]))["products"]
+    assert [item["id"] for item in updated[:-1]] == [item["id"] for item in original[1:]]
+    assert updated[0]["sale_price_fils"] == 7250
+    assert updated[-1]["id"] != remove["id"] and updated[-1]["barcode"] == remove["barcode"]

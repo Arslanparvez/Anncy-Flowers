@@ -1,4 +1,4 @@
-"""Create company catalogues and update their prices through the transaction log."""
+"""Create company catalogues and update their products through the transaction log."""
 from __future__ import annotations
 
 import unicodedata
@@ -65,14 +65,39 @@ class CompanyPriceChange(d.Input):
         return data
 
 
+class CompanyProductRemoval(d.Input):
+    product_id: d.Id
+    expected_name_en: str = Field(max_length=150)
+    expected_name_ar: str = Field(max_length=150)
+    expected_price_fils: d.Fils
+
+
 class CompanyPrices(d.Input):
-    products: list[CompanyPriceChange] = Field(min_length=1, max_length=100)
+    products: list[CompanyPriceChange] = Field(default_factory=list, max_length=100)
+    additions: list[CompanyProduct] = Field(default_factory=list, max_length=100)
+    deletions: list[CompanyProductRemoval] = Field(default_factory=list, max_length=100)
+
+    @model_serializer(mode="wrap")
+    def serialize_changes(self, handler):
+        data = handler(self)
+        # Keep the original request hash for in-flight edits from earlier versions.
+        for field in ("additions", "deletions"):
+            if not data.get(field):
+                data.pop(field, None)
+        return data
 
     @model_validator(mode="after")
     def distinct_products(self):
-        if len({product.product_id for product in self.products}) != len(self.products):
-            raise ValueError("Combine duplicate product price changes")
+        if not (self.products or self.additions or self.deletions):
+            raise ValueError("Change at least one product before saving")
+        changed_ids = [product.product_id for product in (*self.products, *self.deletions)]
+        if len(set(changed_ids)) != len(changed_ids):
+            raise ValueError("Apply only one change or deletion per product")
         return self
+
+
+def product_names(product):
+    return product["name_en"].strip(), (product.get("name_ar") or "").strip()
 
 
 def update_prices(ident: str):
@@ -82,6 +107,13 @@ def update_prices(ident: str):
             raise HTTPException(404, "Company catalogue not found")
         stored = work.read("pos_company_catalogues", ident, required=False)
         products = {product["id"]: product for product in company["products"]}
+        removed = []
+        for deletion in body.deletions:
+            product = products.get(deletion.product_id)
+            if (product is None or product["sale_price_fils"] != deletion.expected_price_fils
+                    or product_names(product) != (deletion.expected_name_en, deletion.expected_name_ar)):
+                raise HTTPException(409, "A product changed. Reload the catalogue before deleting it.")
+            removed.append(products.pop(deletion.product_id))
         changes = []
         renamed = set()
         for change in body.products:
@@ -93,7 +125,7 @@ def update_prices(ident: str):
             entry = {"product_id": change.product_id, "name_en": product["name_en"],
                      "previous_price_fils": product["sale_price_fils"], "sale_price_fils": change.sale_price_fils}
             if names := change.names:
-                old_en, old_ar = product["name_en"].strip(), (product.get("name_ar") or "").strip()
+                old_en, old_ar = product_names(product)
                 if (old_en, old_ar) != (names.expected_name_en, names.expected_name_ar):
                     raise HTTPException(409, "A product name changed. Reload the catalogue before saving.")
                 new_name = normalized_name(names.name_en)
@@ -104,15 +136,34 @@ def update_prices(ident: str):
                 product.update(name_en=names.name_en, name_ar=names.name_ar)
             product["sale_price_fils"] = change.sale_price_fils
             changes.append(entry)
+        added = []
+        if body.additions and len(products) + len(body.additions) > 100:
+            raise HTTPException(422, "A company catalogue supports up to 100 products")
+        barcodes = {product.get("barcode") for product in products.values()}
+        for index, addition in enumerate(body.additions, start=1):
+            if addition.barcode and addition.barcode in barcodes:
+                raise HTTPException(422, "Product barcodes must be unique within this company")
+            product_id = f"product-{work.id[:24]}-{index:03d}"
+            product = {"id": product_id, **addition.model_dump(), "unit": "piece"}
+            barcodes.add(addition.barcode)
+            renamed.add(normalized_name(addition.name_en))
+            products[product_id] = product
+            added.append(product)
         if renamed:
             counts = Counter(normalized_name(product["name_en"]) for product in products.values())
             if any(counts[name] > 1 for name in renamed):
                 raise HTTPException(422, "Product names in English must be unique within this company")
+        company["products"] = list(products.values())
         work.put("pos_company_catalogues", ident, {
             **(stored or {field: value for field, value in company.items() if field != "id"}),
             "products": company["products"], "updated_at": work.now, "updated_by": work.actor["id"],
         })
-        work.source("pos_company_price_changes", {"customer_id": ident, "products": changes})
+        audit = {"customer_id": ident, "products": changes}
+        if added:
+            audit["added_products"] = added
+        if removed:
+            audit["removed_products"] = removed
+        work.source("pos_company_price_changes", audit)
         return company
     return save
 

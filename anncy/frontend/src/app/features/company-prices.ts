@@ -15,11 +15,13 @@ interface Product {
   sale_price_fils: number;
 }
 interface Company { id: string; name_en: string; name_ar?: string; prefix: string; products: Product[]; }
-interface PriceDraft extends Product { price: number | null; nameEn: string; nameAr: string; }
-interface PriceBody { products: {
-  product_id: string; expected_price_fils: number; sale_price_fils: number;
-  names?: { expected_name_en: string; expected_name_ar: string; name_en: string; name_ar: string };
-}[]; }
+interface PriceDraft extends Product { price: number | null; nameEn: string; nameAr: string; isNew?: boolean; removed?: boolean; }
+interface PriceBody {
+  products: { product_id: string; expected_price_fils: number; sale_price_fils: number;
+    names?: { expected_name_en: string; expected_name_ar: string; name_en: string; name_ar: string } }[];
+  additions?: { name_en: string; name_ar: string; barcode: string; sale_price_fils: number }[];
+  deletions?: { product_id: string; expected_name_en: string; expected_name_ar: string; expected_price_fils: number }[];
+}
 
 @Component({
   selector: 'app-company-prices',
@@ -43,7 +45,10 @@ export class CompanyPrices {
   readonly locked = computed(() => this.saving() || !!this.pending());
   readonly selected = computed(() => this.companies().find(company => company.id === this.selectedId()));
   readonly changedCount = computed(() => this.drafts().filter(product => this.changed(product)).length);
-  readonly valid = computed(() => this.drafts().every(product => !this.invalid(product) && !!product.nameEn.trim()));
+  readonly removedCount = computed(() => this.drafts().filter(product => product.removed).length);
+  readonly productLimit = 100;
+  readonly retainedCount = computed(() => this.drafts().length - this.removedCount());
+  readonly valid = computed(() => this.drafts().every(product => product.removed || (!this.invalid(product) && !!product.nameEn.trim())));
 
   constructor() { void this.load(); }
 
@@ -56,19 +61,44 @@ export class CompanyPrices {
     return product.nameEn.trim() !== product.name_en.trim() || product.nameAr.trim() !== (product.name_ar || '').trim();
   }
 
-  changed(product: PriceDraft): boolean { return product.price !== product.sale_price_fils / 1000 || this.namesChanged(product); }
+  changed(product: PriceDraft): boolean {
+    return !!(product.isNew || product.removed) || product.price !== product.sale_price_fils / 1000 || this.namesChanged(product);
+  }
   invalid(product: PriceDraft): boolean { return this.priceFils(product.price) === null; }
 
   editPrice(id: string, price: number | null): void {
-    if (this.locked() || this.loading()) return;
-    this.message.set('');
-    this.drafts.update(products => products.map(product => product.id === id ? { ...product, price } : product));
+    this.updateDraft(id, { price });
   }
 
   editName(id: string, field: 'nameEn' | 'nameAr', value: string): void {
+    this.updateDraft(id, { [field]: value });
+  }
+
+  editBarcode(id: string, barcode: string): void {
+    this.updateDraft(id, { barcode });
+  }
+
+  private updateDraft(id: string, changes: Partial<PriceDraft>): void {
     if (this.locked() || this.loading()) return;
     this.message.set('');
-    this.drafts.update(products => products.map(product => product.id === id ? { ...product, [field]: value } : product));
+    this.drafts.update(products => products.map(product => product.id === id ? { ...product, ...changes } : product));
+  }
+
+  addProduct(): void {
+    if (this.locked() || this.loading() || this.stale() || !this.selected() || this.retainedCount() >= this.productLimit) return;
+    this.message.set('');
+    this.drafts.update(products => [{ id: crypto.randomUUID(), isNew: true, name_en: '', nameEn: '', nameAr: '',
+      barcode: '', price: null, sale_price_fils: 0 }, ...products]);
+  }
+
+  toggleRemoval(product: PriceDraft): void {
+    if (this.locked() || this.loading() || this.stale()) return;
+    if (product.isNew) {
+      this.drafts.update(products => products.filter(row => row.id !== product.id));
+    } else {
+      if (product.removed && this.retainedCount() >= this.productLimit) return;
+      this.updateDraft(product.id, { removed: !product.removed });
+    }
   }
 
   private resetDrafts(products: Product[]): void {
@@ -115,17 +145,26 @@ export class CompanyPrices {
         if (!this.selected() || !this.valid()) {
           throw new Error(this.i.text('Enter an English product name and a valid price for each item.', 'أدخل اسم المنتج بالإنجليزية وسعراً صالحاً لكل صنف.'));
         }
-        const body: PriceBody = { products: this.drafts().filter(product => this.changed(product)).map(product => ({
-          product_id: product.id,
-          expected_price_fils: product.sale_price_fils,
-          sale_price_fils: this.priceFils(product.price)!,
-          ...(this.namesChanged(product) ? { names: {
-            expected_name_en: product.name_en,
-            expected_name_ar: product.name_ar || '',
-            name_en: product.nameEn.trim(),
-            name_ar: product.nameAr.trim(),
-          } } : {}),
-        })) };
+        const drafts = this.drafts();
+        const additions = drafts.filter(product => product.isNew).map(product => ({ name_en: product.nameEn.trim(),
+          name_ar: product.nameAr.trim(), barcode: (product.barcode || '').trim(), sale_price_fils: this.priceFils(product.price)! }));
+        const deletions = drafts.filter(product => product.removed).map(product => ({ product_id: product.id,
+          expected_name_en: product.name_en, expected_name_ar: product.name_ar || '', expected_price_fils: product.sale_price_fils }));
+        const body: PriceBody = {
+          products: drafts.filter(product => !product.isNew && !product.removed && this.changed(product)).map(product => ({
+            product_id: product.id,
+            expected_price_fils: product.sale_price_fils,
+            sale_price_fils: this.priceFils(product.price)!,
+            ...(this.namesChanged(product) ? { names: {
+              expected_name_en: product.name_en,
+              expected_name_ar: product.name_ar || '',
+              name_en: product.nameEn.trim(),
+              name_ar: product.nameAr.trim(),
+            } } : {}),
+          })),
+          ...(additions.length ? { additions } : {}),
+          ...(deletions.length ? { deletions } : {}),
+        };
         this.pending.set({ companyId: this.selectedId(), key: crypto.randomUUID(), body });
       }
       this.saving.set(true);
