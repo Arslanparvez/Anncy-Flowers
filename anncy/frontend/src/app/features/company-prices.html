@@ -40,21 +40,35 @@
             @if(product.removed){
               <div class="price-product removed-product-name"><bdi>{{i.name(product)}}</bdi><small>{{i.text('Will be deleted when you save','سيُحذف عند الحفظ')}}</small></div>
             }@else{
-            <div class="price-product">
-              <div class="price-product-names">
+            <div class="price-product" #productName>
+              @if(!product.isNew){
+                @let nameAction = product.editingName?i.text('Cancel name edit','إلغاء تعديل الاسم'):i.text('Edit product name','تعديل اسم المنتج');
+                <div class="price-product-title">
+                  <b><bdi>{{i.name(product)}}</bdi></b>
+                  <button class="ghost price-name-edit" type="button" [disabled]="stale()" [attr.aria-expanded]="!!product.editingName"
+                    [attr.aria-controls]="product.editingName?'product-name-editor-'+product.id:null" [title]="nameAction"
+                    [attr.aria-label]="nameAction+' — '+i.name(product)" (click)="toggleNameEditor(product,productName)">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                      @if(product.editingName){<path d="m6 6 12 12M18 6 6 18"/>}
+                      @else{<path d="m15 5 4 4M5 15 16 4a2.8 2.8 0 0 1 4 4L9 19l-5 1z"/>}
+                    </svg>
+                  </button>
+                </div>
+              }
+              @if(product.isNew||product.editingName){<div class="price-product-names" [id]="'product-name-editor-'+product.id">
                 <label>{{i.text('English name','الاسم بالإنجليزية')}}<span class="sr-only"> — {{i.name(product)}}</span>
-                  <input [name]="'product-name-en-'+product.id" [attr.name]="'product-name-en-'+product.id" dir="auto" maxlength="150" required [ngModel]="product.nameEn" (ngModelChange)="editName(product.id,'nameEn',$event)" [attr.aria-invalid]="!product.nameEn.trim()" [attr.aria-describedby]="!product.nameEn.trim()?'product-name-error-'+product.id:null">
+                  <input class="price-name-en" [name]="'product-name-en-'+product.id" [attr.name]="'product-name-en-'+product.id" dir="auto" maxlength="150" required [ngModel]="product.nameEn" (ngModelChange)="editName(product.id,'nameEn',$event)" [attr.aria-invalid]="!product.nameEn.trim()" [attr.aria-describedby]="!product.nameEn.trim()?'product-name-error-'+product.id:null">
                   @if(!product.nameEn.trim()){<span class="price-error" [id]="'product-name-error-'+product.id">{{i.text('Enter an English product name.','أدخل اسم المنتج بالإنجليزية.')}}</span>}
                 </label>
                 <label>{{i.text('Arabic name (optional)','الاسم بالعربية (اختياري)')}}<span class="sr-only"> — {{i.name(product)}}</span>
-                  <input [name]="'product-name-ar-'+product.id" [attr.name]="'product-name-ar-'+product.id" dir="auto" maxlength="150" [ngModel]="product.nameAr" (ngModelChange)="editName(product.id,'nameAr',$event)">
+                  <input class="price-name-ar" [name]="'product-name-ar-'+product.id" [attr.name]="'product-name-ar-'+product.id" dir="auto" maxlength="150" [ngModel]="product.nameAr" (ngModelChange)="editName(product.id,'nameAr',$event)">
                 </label>
                 @if(product.isNew){
                   <label>{{i.text('Barcode (optional)','الباركود (اختياري)')}}
                     <input [name]="'product-barcode-'+product.id" [attr.name]="'product-barcode-'+product.id" dir="auto" maxlength="100" [ngModel]="product.barcode" (ngModelChange)="editBarcode(product.id,$event)">
                   </label>
                 }
-              </div>
+              </div>}
               @if(product.barcode&&!product.isNew){<small><bdi>{{product.barcode}}</bdi></small>}
             </div>
             <div class="price-current"><span>{{i.text('Current price (KWD)','السعر الحالي (د.ك)')}}</span><bdi>{{product.isNew?'—':i.amount(product.sale_price_fils)}}</bdi></div>

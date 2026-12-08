@@ -1,4 +1,4 @@
-import { Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectorRef, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, RouterLink } from '@angular/router';
 import { firstValueFrom, timeout } from 'rxjs';
@@ -15,7 +15,9 @@ interface Product {
   sale_price_fils: number;
 }
 interface Company { id: string; name_en: string; name_ar?: string; prefix: string; products: Product[]; }
-interface PriceDraft extends Product { price: number | null; nameEn: string; nameAr: string; isNew?: boolean; removed?: boolean; }
+interface PriceDraft extends Product {
+  price: number | null; nameEn: string; nameAr: string; isNew?: boolean; removed?: boolean; editingName?: boolean;
+}
 interface PriceBody {
   products: { product_id: string; expected_price_fils: number; sale_price_fils: number;
     names?: { expected_name_en: string; expected_name_ar: string; name_en: string; name_ar: string } }[];
@@ -33,6 +35,7 @@ export class CompanyPrices {
   readonly i = inject(I18n);
   private readonly api = inject(Api);
   private readonly route = inject(ActivatedRoute);
+  private readonly changeDetector = inject(ChangeDetectorRef);
   readonly companies = signal<Company[]>([]);
   readonly selectedId = signal('');
   readonly drafts = signal<PriceDraft[]>([]);
@@ -72,6 +75,17 @@ export class CompanyPrices {
 
   editName(id: string, field: 'nameEn' | 'nameAr', value: string): void {
     this.updateDraft(id, { [field]: value });
+  }
+
+  toggleNameEditor(product: PriceDraft, container: HTMLElement): void {
+    if (this.locked() || this.loading() || this.stale() || product.removed || product.isNew) return;
+    if (product.editingName) {
+      this.updateDraft(product.id, { editingName: false, nameEn: product.name_en, nameAr: product.name_ar || '' });
+      return;
+    }
+    this.updateDraft(product.id, { editingName: true });
+    this.changeDetector.detectChanges();
+    container.querySelector<HTMLInputElement>(this.i.lang() === 'ar' ? '.price-name-ar' : '.price-name-en')?.focus();
   }
 
   editBarcode(id: string, barcode: string): void {

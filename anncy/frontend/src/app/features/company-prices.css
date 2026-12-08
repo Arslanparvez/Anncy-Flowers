@@ -19,6 +19,11 @@
 .price-row.price-changed{background:#f4f9f3;box-shadow:inset 3px 0 #60916c}
 :host-context([dir=rtl]) .price-row.price-changed{box-shadow:inset -3px 0 #60916c}
 .price-product{min-width:0}
+.price-product-title{display:flex;align-items:center;gap:8px}
+.price-product-title b{min-width:0;overflow-wrap:anywhere}
+.price-name-edit{display:grid;place-items:center;flex:0 0 44px;width:44px;height:44px;padding:0}
+.price-name-edit svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.price-product-title+.price-product-names{margin-block-start:8px}
 .price-product-names{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px 12px}
 .price-product-names label,.price-product-names input{margin:0;min-width:0}
 .price-product small{display:block;margin-top:4px;font-size:.8125rem;color:#64756a;overflow-wrap:anywhere}
