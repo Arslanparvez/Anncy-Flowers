@@ -15,8 +15,11 @@ interface Product {
   sale_price_fils: number;
 }
 interface Company { id: string; name_en: string; name_ar?: string; prefix: string; products: Product[]; }
-interface PriceDraft extends Product { price: number | null; }
-interface PriceBody { products: { product_id: string; expected_price_fils: number; sale_price_fils: number }[]; }
+interface PriceDraft extends Product { price: number | null; nameEn: string; nameAr: string; }
+interface PriceBody { products: {
+  product_id: string; expected_price_fils: number; sale_price_fils: number;
+  names?: { expected_name_en: string; expected_name_ar: string; name_en: string; name_ar: string };
+}[]; }
 
 @Component({
   selector: 'app-company-prices',
@@ -40,7 +43,7 @@ export class CompanyPrices {
   readonly locked = computed(() => this.saving() || !!this.pending());
   readonly selected = computed(() => this.companies().find(company => company.id === this.selectedId()));
   readonly changedCount = computed(() => this.drafts().filter(product => this.changed(product)).length);
-  readonly valid = computed(() => this.drafts().every(product => this.priceFils(product.price) !== null));
+  readonly valid = computed(() => this.drafts().every(product => !this.invalid(product) && !!product.nameEn.trim()));
 
   constructor() { void this.load(); }
 
@@ -49,13 +52,28 @@ export class CompanyPrices {
     try { return scaled(price); } catch { return null; }
   }
 
-  changed(product: PriceDraft): boolean { return product.price !== product.sale_price_fils / 1000; }
+  private namesChanged(product: PriceDraft): boolean {
+    return product.nameEn.trim() !== product.name_en.trim() || product.nameAr.trim() !== (product.name_ar || '').trim();
+  }
+
+  changed(product: PriceDraft): boolean { return product.price !== product.sale_price_fils / 1000 || this.namesChanged(product); }
   invalid(product: PriceDraft): boolean { return this.priceFils(product.price) === null; }
 
   editPrice(id: string, price: number | null): void {
     if (this.locked() || this.loading()) return;
     this.message.set('');
     this.drafts.update(products => products.map(product => product.id === id ? { ...product, price } : product));
+  }
+
+  editName(id: string, field: 'nameEn' | 'nameAr', value: string): void {
+    if (this.locked() || this.loading()) return;
+    this.message.set('');
+    this.drafts.update(products => products.map(product => product.id === id ? { ...product, [field]: value } : product));
+  }
+
+  private resetDrafts(products: Product[]): void {
+    this.drafts.set(products.map(product => ({ ...product, price: product.sale_price_fils / 1000,
+      nameEn: product.name_en, nameAr: product.name_ar || '' })));
   }
 
   selectCompany(id: string): void {
@@ -67,7 +85,7 @@ export class CompanyPrices {
 
   discard(): void {
     if (this.locked() || this.loading()) return;
-    this.drafts.set((this.selected()?.products || []).map(product => ({ ...product, price: product.sale_price_fils / 1000 })));
+    this.resetDrafts(this.selected()?.products || []);
     this.error.set('');
   }
 
@@ -81,10 +99,10 @@ export class CompanyPrices {
       this.companies.set(result.customers);
       const requested = this.selectedId() || this.route.snapshot.queryParamMap.get('company') || '';
       this.selectedId.set(result.customers.some(company => company.id === requested) ? requested : '');
-      this.drafts.set((this.selected()?.products || []).map(product => ({ ...product, price: product.sale_price_fils / 1000 })));
+      this.resetDrafts(this.selected()?.products || []);
       this.stale.set(false);
     } catch (error) {
-      this.error.set(apiError(error, this.i.text('Could not load company prices. Please retry.', 'تعذر تحميل أسعار الشركات. أعد المحاولة.')));
+      this.error.set(apiError(error, this.i.text('Could not load the company catalogue. Please retry.', 'تعذر تحميل قائمة منتجات الشركة. أعد المحاولة.')));
     } finally { this.loading.set(false); }
   }
 
@@ -95,12 +113,18 @@ export class CompanyPrices {
     try {
       if (!this.pending()) {
         if (!this.selected() || !this.valid()) {
-          throw new Error(this.i.text('Enter prices from 0 to 1,000,000 KWD with up to three decimal places.', 'أدخل أسعاراً من 0 إلى 1,000,000 د.ك وبحد أقصى ثلاث منازل عشرية.'));
+          throw new Error(this.i.text('Enter an English product name and a valid price for each item.', 'أدخل اسم المنتج بالإنجليزية وسعراً صالحاً لكل صنف.'));
         }
         const body: PriceBody = { products: this.drafts().filter(product => this.changed(product)).map(product => ({
           product_id: product.id,
           expected_price_fils: product.sale_price_fils,
           sale_price_fils: this.priceFils(product.price)!,
+          ...(this.namesChanged(product) ? { names: {
+            expected_name_en: product.name_en,
+            expected_name_ar: product.name_ar || '',
+            name_en: product.nameEn.trim(),
+            name_ar: product.nameAr.trim(),
+          } } : {}),
         })) };
         this.pending.set({ companyId: this.selectedId(), key: crypto.randomUUID(), body });
       }
@@ -110,14 +134,14 @@ export class CompanyPrices {
         `pos/companies/${encodeURIComponent(original.companyId)}/prices`, original.body, original.key,
       ).pipe(timeout(20000)));
       this.companies.update(companies => companies.map(row => row.id === company.id ? company : row));
-      this.drafts.set(company.products.map(product => ({ ...product, price: product.sale_price_fils / 1000 })));
+      this.resetDrafts(company.products);
       this.pending.set(null);
-      this.message.set(this.i.text(`Prices saved for ${this.i.name(company)}.`, `تم حفظ أسعار ${this.i.name(company)}.`));
+      this.message.set(this.i.text(`Product changes saved for ${this.i.name(company)}.`, `تم حفظ تغييرات منتجات ${this.i.name(company)}.`));
     } catch (error: any) {
       const definitive = error.status > 0 && error.status < 500 && error.status !== 408 && error.status !== 429;
       if (definitive) this.pending.set(null);
       if (error.status === 409) this.stale.set(true);
-      this.error.set(apiError(error, this.i.text('Could not confirm the price update. Retry the original prices.', 'تعذر تأكيد تحديث الأسعار. أعد محاولة حفظ الأسعار الأصلية.')));
+      this.error.set(apiError(error, this.i.text('Could not confirm the update. Try saving again.', 'تعذر تأكيد التحديث. أعد محاولة الحفظ.')));
     } finally { this.saving.set(false); }
   }
 }

@@ -1,6 +1,7 @@
 """Company price edits, isolated catalogues, immutable invoices and safe retries."""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+import json
 
 import pytest
 from fastapi import HTTPException
@@ -76,7 +77,11 @@ def test_added_company_can_change_multiple_prices_and_keep_its_details(db):
 def test_edit_keeps_old_invoices_and_returns_at_original_price_and_sales_use_new_price(db):
     original = issue(6175, "old-price-invoice")
     snapshot = deepcopy(db.data[f'invoices/{original["id"]}'])
-    save()
+    rename = {"expected_name_en": snapshot["lines"][0]["name_en"], "expected_name_ar": snapshot["lines"][0]["name_ar"],
+              "name_en": "Baby Rose Gift Bouquet", "name_ar": "باقة بيبي روز للهدايا"}
+    saved = save(CompanyPrices(products=[{**prices().products[0].model_dump(), "names": rename}]))
+    product = saved["products"][1]
+    assert product["name_en"] == rename["name_en"] and product["barcode"] == snapshot["lines"][0]["barcode"]
     before_rejected = deepcopy(db.data)
     with pytest.raises(HTTPException) as error:
         issue(6175, "stale-price-invoice")
@@ -84,6 +89,8 @@ def test_edit_keeps_old_invoices_and_returns_at_original_price_and_sales_use_new
     assert db.data == before_rejected
     updated = issue(7250, "new-price-invoice")
     assert updated["total_fils"] == 7250 and updated["number"] == "TRL#02"
+    line = db.data[f'invoices/{updated["id"]}']["lines"][0]
+    assert (line["name_en"], line["name_ar"]) == (rename["name_en"], rename["name_ar"])
     assert db.data[f'invoices/{original["id"]}'] == snapshot
     returned = ledger.execute("return.create", d.Return(invoice_id=original["id"], reason="Original sale price return",
         product_id="trolley-baby-rose", qty_milli=1000, condition="good"), ACTOR, "old-price-return", ledger.returned)
@@ -96,6 +103,9 @@ def test_retry_after_a_later_edit_does_not_reapply_old_prices_and_logs_one_chang
     assert len(changes) == 1
     assert changes[0].to_dict()["products"] == [{"product_id": "trolley-baby-rose", "name_en": "Baby Rose Bouquet",
         "previous_price_fils": 6175, "sale_price_fils": 7250}]
+    payload = {"products": [{"product_id": "trolley-baby-rose", "expected_price_fils": 6175, "sale_price_fils": 7250}]}
+    op_id = ledger.key(ACTOR["id"], "pos.company.prices:anncy-trolley", "company-price-save")
+    assert db.data[f"operations/{op_id}"]["request_hash"] == ledger.key(json.dumps(payload, sort_keys=True, separators=(",", ":")))
     save(prices(old=7250, new=8000), key="company-price-later")
     before = deepcopy(db.data)
     assert save() == first
@@ -161,18 +171,28 @@ def test_concurrent_stale_edits_allow_only_one_price_update(db):
     assert len(list(db.collection("pos_company_price_changes").stream())) == 1
 
 
-def test_authenticated_price_api_requires_key_and_replays_the_original_result(db):
+def test_authenticated_price_api_renames_a_product_without_changing_its_price(db):
     app.dependency_overrides[core.current_user] = lambda: ACTOR
     try:
         with TestClient(app) as client:
             path = "/pos/companies/anncy-trolley/prices"
-            payload = prices().model_dump()
+            original = pos_catalogue.customer("anncy-trolley", db)["products"][1]
+            change = prices(new=6175).products[0].model_dump()
+            names = {"expected_name_en": original["name_en"], "expected_name_ar": original["name_ar"],
+                     "name_en": "  Gift Bouquet  ", "name_ar": ""}
+            payload = {"products": [{**change, "names": names}]}
             headers = {"Idempotency-Key": "company-prices-api"}
+            assert client.post(path, json=payload, headers=headers).status_code == 403
+            app.dependency_overrides[core.current_user] = lambda: {**ACTOR, "role": "accountant"}
             assert client.post(path, json=payload).status_code == 422
+            duplicate = {"products": [{**change, "names": {**names, "name_en": "  bouquet  rose  "}}]}
+            assert client.post(path, json=duplicate, headers=headers).status_code == 422
             response = client.post(path, json=payload, headers=headers)
             assert response.status_code == 200, response.text
             assert client.post(path, json=payload, headers=headers).json() == response.json()
-            assert client.get("/pos/configuration").json()["customers"][0]["products"][1]["sale_price_fils"] == 7250
+            assert client.post(path, json=payload, headers={"Idempotency-Key": "stale-product-name"}).status_code == 409
+            saved = client.get("/pos/configuration").json()["customers"][0]["products"][1]
+            assert (saved["id"], saved["name_en"], saved["name_ar"], saved["sale_price_fils"]) == (original["id"], "Gift Bouquet", "", 6175)
     finally:
         app.dependency_overrides.pop(core.current_user, None)
     with TestClient(app) as client:

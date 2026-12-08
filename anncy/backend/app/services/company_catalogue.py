@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import unicodedata
+from collections import Counter
 from typing import Annotated
 
 from fastapi import HTTPException
-from pydantic import Field, model_validator
+from pydantic import Field, model_serializer, model_validator
 
 from .. import domain as d, pos_catalogue
 
@@ -42,10 +43,26 @@ class CompanyCreate(d.Input):
         return self
 
 
+class CompanyProductNameChange(d.Input):
+    expected_name_en: str = Field(max_length=150)
+    expected_name_ar: str = Field(max_length=150)
+    name_en: str = Field(min_length=1, max_length=150)
+    name_ar: str = Field(max_length=150)
+
+
 class CompanyPriceChange(d.Input):
     product_id: d.Id
     expected_price_fils: d.Fils
     sale_price_fils: d.Fils
+    names: CompanyProductNameChange | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize_changes(self, handler):
+        data = handler(self)
+        # Preserve request hashes for price-only edits queued before names were editable.
+        if self.names is None:
+            data.pop("names", None)
+        return data
 
 
 class CompanyPrices(d.Input):
@@ -66,16 +83,31 @@ def update_prices(ident: str):
         stored = work.read("pos_company_catalogues", ident, required=False)
         products = {product["id"]: product for product in company["products"]}
         changes = []
+        renamed = set()
         for change in body.products:
             product = products.get(change.product_id)
             if product is None:
                 raise HTTPException(422, "Product does not belong to this company")
             if product["sale_price_fils"] != change.expected_price_fils:
                 raise HTTPException(409, "A product price changed. Reload prices and review your changes before saving.")
-            changes.append({"product_id": change.product_id, "name_en": product["name_en"],
-                            "previous_price_fils": product["sale_price_fils"],
-                            "sale_price_fils": change.sale_price_fils})
+            entry = {"product_id": change.product_id, "name_en": product["name_en"],
+                     "previous_price_fils": product["sale_price_fils"], "sale_price_fils": change.sale_price_fils}
+            if names := change.names:
+                old_en, old_ar = product["name_en"].strip(), (product.get("name_ar") or "").strip()
+                if (old_en, old_ar) != (names.expected_name_en, names.expected_name_ar):
+                    raise HTTPException(409, "A product name changed. Reload the catalogue before saving.")
+                new_name = normalized_name(names.name_en)
+                if new_name != normalized_name(old_en):
+                    renamed.add(new_name)
+                entry.update(previous_name_en=product["name_en"], previous_name_ar=product.get("name_ar") or "",
+                             name_en=names.name_en, name_ar=names.name_ar)
+                product.update(name_en=names.name_en, name_ar=names.name_ar)
             product["sale_price_fils"] = change.sale_price_fils
+            changes.append(entry)
+        if renamed:
+            counts = Counter(normalized_name(product["name_en"]) for product in products.values())
+            if any(counts[name] > 1 for name in renamed):
+                raise HTTPException(422, "Product names in English must be unique within this company")
         work.put("pos_company_catalogues", ident, {
             **(stored or {field: value for field, value in company.items() if field != "id"}),
             "products": company["products"], "updated_at": work.now, "updated_by": work.actor["id"],

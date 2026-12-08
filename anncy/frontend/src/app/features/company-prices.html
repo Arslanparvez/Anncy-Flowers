@@ -2,7 +2,7 @@
   <div>
     <p class="eyebrow">{{i.text('CUSTOMERS & PRICING','العملاء والأسعار')}}</p>
     <h1>{{i.text('Company prices','أسعار الشركات')}}</h1>
-    <p class="muted">{{i.text('Update the agreed product prices for a particular company.','حدّث أسعار المنتجات المتفق عليها لشركة محددة.')}}</p>
+    <p class="muted">{{i.text('Edit product names and unit prices for a company.','عدّل أسماء المنتجات وأسعار وحداتها لشركة محددة.')}}</p>
   </div>
   <a class="prices-company-link" routerLink="/companies">{{i.text('Manage companies','إدارة الشركات')}}</a>
 </header>
@@ -13,7 +13,6 @@
 <section class="report-panel prices-selection" aria-labelledby="prices-selection-title">
   <div>
     <h2 id="prices-selection-title">{{i.text('Choose a company','اختر شركة')}}</h2>
-    <p>{{i.text('Prices are saved separately for each company.','تُحفظ الأسعار بشكل منفصل لكل شركة.')}}</p>
   </div>
   <label class="prices-company-label">
     {{i.text('Company','الشركة')}}
@@ -22,7 +21,7 @@
       @for(company of companies();track company.id){<option [value]="company.id">{{i.name(company)}}</option>}
     </select>
   </label>
-  <button class="ghost prices-reload" type="button" (click)="load()" [disabled]="loading()||locked()">{{loading()?i.text('Loading…','جار التحميل…'):changedCount()?i.text('Discard & reload','تجاهل التغييرات وإعادة التحميل'):i.text('Reload prices','إعادة تحميل الأسعار')}}</button>
+  <button class="ghost prices-reload" type="button" (click)="load()" [disabled]="loading()||locked()">{{loading()?i.text('Loading…','جار التحميل…'):changedCount()?i.text('Discard & reload','تجاهل التغييرات وإعادة التحميل'):i.text('Reload products','إعادة تحميل المنتجات')}}</button>
 </section>
 
 @if(selected();as company){
@@ -31,14 +30,25 @@
       <div><p class="eyebrow">{{i.text('PRODUCT PRICE LIST','قائمة أسعار المنتجات')}}</p><h2 id="prices-editor-title">{{i.name(company)}}</h2><p>{{company.products.length}} {{i.text('products','منتجات')}}</p></div>
       <span class="badge">KWD</span>
     </div>
-    <p class="prices-help">{{i.text('Saved prices apply to future sales for this company. Existing invoices keep their original prices.','تُطبق الأسعار المحفوظة على المبيعات القادمة لهذه الشركة. تحتفظ الفواتير السابقة بأسعارها الأصلية.')}}</p>
+    <p class="prices-help">{{i.text('Existing invoices keep the product names and prices they were issued with.','تحتفظ الفواتير السابقة بأسماء المنتجات والأسعار التي صدرت بها.')}}</p>
     <form #priceForm="ngForm" (ngSubmit)="save()">
       <fieldset [disabled]="loading()||locked()">
-        <legend class="sr-only">{{i.text('Edit company product prices','تعديل أسعار منتجات الشركة')}}</legend>
-        <div class="prices-column-head" aria-hidden="true"><span>{{i.text('Product','المنتج')}}</span><span>{{i.text('Current price (KWD)','السعر الحالي (د.ك)')}}</span><span>{{i.text('New unit price (KWD)','سعر الوحدة الجديد (د.ك)')}}</span></div>
+        <legend class="sr-only">{{i.text('Edit product names and prices','تعديل أسماء المنتجات والأسعار')}}</legend>
+        @if(drafts().length){<div class="prices-column-head" aria-hidden="true"><span>{{i.text('Product names','أسماء المنتجات')}}</span><span>{{i.text('Current price (KWD)','السعر الحالي (د.ك)')}}</span><span>{{i.text('New unit price (KWD)','سعر الوحدة الجديد (د.ك)')}}</span></div>}
         @for(product of drafts();track product.id){
           <div class="price-row" [class.price-changed]="changed(product)" [attr.data-product-id]="product.id">
-            <div class="price-product"><b>{{i.name(product)}}</b>@if(product.barcode){<small><bdi>{{product.barcode}}</bdi></small>}</div>
+            <div class="price-product">
+              <div class="price-product-names">
+                <label>{{i.text('English name','الاسم بالإنجليزية')}}<span class="sr-only"> — {{i.name(product)}}</span>
+                  <input [name]="'product-name-en-'+product.id" [attr.name]="'product-name-en-'+product.id" dir="auto" maxlength="150" required [ngModel]="product.nameEn" (ngModelChange)="editName(product.id,'nameEn',$event)" [attr.aria-invalid]="!product.nameEn.trim()" [attr.aria-describedby]="!product.nameEn.trim()?'product-name-error-'+product.id:null">
+                  @if(!product.nameEn.trim()){<span class="price-error" [id]="'product-name-error-'+product.id">{{i.text('Enter an English product name.','أدخل اسم المنتج بالإنجليزية.')}}</span>}
+                </label>
+                <label>{{i.text('Arabic name (optional)','الاسم بالعربية (اختياري)')}}<span class="sr-only"> — {{i.name(product)}}</span>
+                  <input [name]="'product-name-ar-'+product.id" [attr.name]="'product-name-ar-'+product.id" dir="auto" maxlength="150" [ngModel]="product.nameAr" (ngModelChange)="editName(product.id,'nameAr',$event)">
+                </label>
+              </div>
+              @if(product.barcode){<small><bdi>{{product.barcode}}</bdi></small>}
+            </div>
             <div class="price-current"><span>{{i.text('Current price (KWD)','السعر الحالي (د.ك)')}}</span><bdi>{{i.amount(product.sale_price_fils)}}</bdi></div>
             <div class="price-input">
               <label [for]="'price-'+product.id">{{i.text('New unit price (KWD)','سعر الوحدة الجديد (د.ك)')}}<span class="sr-only"> — {{i.name(product)}}</span></label>
@@ -46,16 +56,16 @@
               @if(invalid(product)){<small class="price-error" [id]="'price-error-'+product.id">{{i.text('Use 0–1,000,000 KWD and up to 3 decimal places.','استخدم 0–1,000,000 د.ك وبحد أقصى 3 منازل عشرية.')}}</small>}
             </div>
           </div>
-        }
+        }@empty{<p class="prices-help muted">{{i.text('This company has no products.','لا توجد منتجات لهذه الشركة.')}}</p>}
       </fieldset>
-      @if(pending()&&!saving()){<p class="prices-retry" role="status">{{i.text('The update is unconfirmed. Retry the original prices; the company and values are locked until confirmation.','لم يتم تأكيد التحديث. أعد محاولة حفظ الأسعار الأصلية؛ الشركة والقيم مقفلة حتى التأكيد.')}}</p>}
-      @if(stale()){<p class="prices-retry" role="status">{{i.text('Reload prices to review the latest values before saving again.','أعد تحميل الأسعار لمراجعة أحدث القيم قبل الحفظ مجدداً.')}}</p>}
+      @if(pending()&&!saving()){<p class="prices-retry" role="status">{{i.text('The update is unconfirmed. Retry the same changes.','لم يتم تأكيد التحديث. أعد محاولة حفظ التغييرات نفسها.')}}</p>}
+      @if(stale()){<p class="prices-retry" role="status">{{i.text('Reload the products to review their latest details before saving again.','أعد تحميل المنتجات لمراجعة أحدث بياناتها قبل الحفظ مجدداً.')}}</p>}
       <div class="prices-actions">
-        <p aria-live="polite">{{changedCount()}} {{i.text('price changes','تغييرات في الأسعار')}}@if(changedCount()){<small>{{i.text('Save or discard changes before switching companies.','احفظ التغييرات أو تجاهلها قبل الانتقال لشركة أخرى.')}}</small>}</p>
-        <div><button class="ghost" type="button" (click)="discard()" [disabled]="loading()||locked()||!changedCount()">{{i.text('Discard changes','تجاهل التغييرات')}}</button><button class="primary prices-save" type="submit" [disabled]="loading()||saving()||stale()||(!pending()&&(!changedCount()||!valid()||priceForm.invalid))">{{saving()?i.text('Saving prices…','جار حفظ الأسعار…'):pending()?i.text('Retry original prices','إعادة محاولة الأسعار الأصلية'):i.text('Save prices','حفظ الأسعار')}}</button></div>
+        <p aria-live="polite">{{changedCount()}} {{i.text('products changed','منتجات معدّلة')}}@if(changedCount()){<small>{{i.text('Save or discard changes before switching companies.','احفظ التغييرات أو تجاهلها قبل الانتقال لشركة أخرى.')}}</small>}</p>
+        <div><button class="ghost" type="button" (click)="discard()" [disabled]="loading()||locked()||!changedCount()">{{i.text('Discard changes','تجاهل التغييرات')}}</button><button class="primary prices-save" type="submit" [disabled]="loading()||saving()||stale()||(!pending()&&(!changedCount()||!valid()||priceForm.invalid))">{{saving()?i.text('Saving…','جار الحفظ…'):pending()?i.text('Retry save','إعادة محاولة الحفظ'):i.text('Save changes','حفظ التغييرات')}}</button></div>
       </div>
     </form>
   </section>
 } @else if(!loading()){
-  <section class="report-panel prices-empty"><h2>{{i.text('Select a company to edit its prices','اختر شركة لتعديل أسعارها')}}</h2><p>{{i.text('Its products and current unit prices will appear here.','ستظهر منتجاتها وأسعار وحداتها الحالية هنا.')}}</p></section>
+  <section class="report-panel prices-empty"><h2>{{i.text('Select a company to edit its products','اختر شركة لتعديل منتجاتها')}}</h2></section>
 }

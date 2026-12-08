@@ -19,13 +19,14 @@
 .price-row.price-changed{background:#f4f9f3;box-shadow:inset 3px 0 #60916c}
 :host-context([dir=rtl]) .price-row.price-changed{box-shadow:inset -3px 0 #60916c}
 .price-product{min-width:0}
-.price-product b{font-size:1rem;font-weight:550;line-height:1.6;overflow-wrap:anywhere}
+.price-product-names{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:10px 12px}
+.price-product-names label,.price-product-names input{margin:0;min-width:0}
 .price-product small{display:block;margin-top:4px;font-size:.8125rem;color:#64756a;overflow-wrap:anywhere}
 .price-current{font-size:1rem;color:#4d7258;font-variant-numeric:tabular-nums}
 .price-current>span,.price-input>label{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap}
 .price-input{min-width:0}
 .price-input input{font-size:1rem;font-variant-numeric:tabular-nums;margin:0;width:100%;min-width:0}
-.price-input input[aria-invalid=true]{border-color:#b54d46}
+.price-input input[aria-invalid=true],.price-product-names input[aria-invalid=true]{border-color:#b54d46}
 .price-error{display:block;font-size:.875rem;color:#9b3731;line-height:1.5;margin-top:6px}
 .prices-retry{font-size:.875rem;line-height:1.7;background:#fff8e8;color:#785b1b;padding:14px 24px;margin:0;border-bottom:1px solid var(--line)}
 .prices-actions{display:flex;justify-content:space-between;align-items:center;gap:20px;padding:24px;flex-wrap:wrap}
