@@ -28,7 +28,7 @@
         </label>
         @if(contact.invalid){<p id="cash-contact-error" class="quantity-error" role="status">{{i.text('Enter a valid phone number.','أدخل رقم هاتف صالحًا.')}}</p>}
         <label class="cash-address-field">{{i.text('Customer address (optional)','عنوان العميل (اختياري)')}}
-          <textarea name="cash-customer-address" [(ngModel)]="cashCustomerAddress" [disabled]="locked()" maxlength="500" rows="2" autocomplete="off" dir="auto"></textarea>
+          <input name="cash-customer-address" type="text" [(ngModel)]="cashCustomerAddress" [disabled]="locked()" maxlength="500" autocomplete="off" dir="auto">
         </label>
       </div>
       @for(line of cashLines;track line.id;let index=$index){
