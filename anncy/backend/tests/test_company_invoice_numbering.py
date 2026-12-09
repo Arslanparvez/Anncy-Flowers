@@ -102,6 +102,7 @@ def test_cash_sell_issues_paid_manual_invoices_with_an_independent_prefix(db, mo
             detail = client.get(f"/invoices/{saved['id']}").json()
             assert detail["cash_sell"] and detail["customer_name_en"] == "Cash Sell"
             assert "customer_contact_number" not in detail
+            assert "customer_address" not in detail
             assert detail["payment_method"] == "cash" and detail["customer_id"] is None and detail["branch_id"] is None
             assert detail["lines"][0]["name_en"] == "Box of flowers"
             assert client.post(f"/invoices/{saved['id']}/cancel", json={"reason": "Voided checkout"},
@@ -130,7 +131,8 @@ def test_cash_sell_month_totals_use_kuwait_dates_and_ignore_void_invoices(db, mo
             total_url = f"{route}/monthly-total"
             items = [{"description": "  Bouquet  ", "amount_fils": 7250},
                      {"description": "Gift wrap", "amount_fils": 175}]
-            contact = {"customer_name": "  Samira  ", "customer_contact_number": "  +965 ٠١٢٣ ٤٥٦٧  "}
+            contact = {"customer_name": "  Samira  ", "customer_contact_number": "  +965 ٠١٢٣ ٤٥٦٧  ",
+                       "customer_address": "  Building 12, Street 4\nالسالمية  "}
             rejected = client.post(route, json={"items": [*items, {"description": "Large order", "amount_fils": 1_000_000_000}]},
                                    headers={"Idempotency-Key": "cash-multiple-too-large"})
             assert rejected.status_code == 422
@@ -145,6 +147,7 @@ def test_cash_sell_month_totals_use_kuwait_dates_and_ignore_void_invoices(db, mo
             assert invoice["number"] == "CS#01" and invoice["total_fils"] == 7425
             assert detail["customer_name_en"] == detail["customer_name_ar"] == "Samira"
             assert detail["customer_contact_number"] == "+965 ٠١٢٣ ٤٥٦٧" and detail["customer_id"] is None
+            assert detail["customer_address"] == "Building 12, Street 4\nالسالمية"
             assert [line["name_en"] for line in detail["lines"]] == ["Bouquet", "Gift wrap"]
             assert [line["total_fils"] for line in detail["lines"]] == [7250, 175]
             assert len({line["product_id"] for line in detail["lines"]}) == 2

@@ -126,7 +126,7 @@ def execute(action: str, body: d.Input, actor: dict, idempotency_key: str, callb
     if isinstance(body, d.CustomerPayment) and payload.get("receipt_file_id") is None:
         payload.pop("receipt_file_id", None)
     if isinstance(body, d.CashSellDetails):
-        for field in ("photo_file_id", "customer_name", "customer_contact_number"):
+        for field in ("photo_file_id", "customer_name", "customer_contact_number", "customer_address"):
             if not payload[field]:
                 payload.pop(field)
     if isinstance(body, d.InvoiceEdit) and body.invoice_date is None:
@@ -358,6 +358,8 @@ def cash_sell(work: Work, body: d.CashSell | d.CashSellItems):
         record["cash_sell_photo_file_id"] = body.photo_file_id
     if body.customer_contact_number:
         record["customer_contact_number"] = body.customer_contact_number
+    if body.customer_address:
+        record["customer_address"] = body.customer_address
     return _write_invoice(work, record, counter_id)
 
 

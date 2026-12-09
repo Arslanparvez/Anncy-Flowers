@@ -43,6 +43,7 @@ export class Pos {
   readonly cashContactPattern=/^\+?[\p{Nd} ().-]*\p{Nd}[\p{Nd} ().-]*$/u;
   cashCustomerName='';
   cashContactNumber='';
+  cashCustomerAddress='';
   cashMonth=businessDate().slice(0,7);
   private cashMonthRequest=0;
   private nextCashLineId=0;
@@ -179,6 +180,7 @@ export class Pos {
     if(!this.cashLinesValid()||this.cashInvoiceTotal()>this.maxCashTotal)return null;
     const items=this.cashLines.map(line=>({description:line.description.trim(),amount_fils:this.cashAmountFils(line.amount)}));
     const customer_name=this.cashCustomerName.trim(), customer_contact_number=this.cashContactNumber.trim();
+    const customer_address=this.cashCustomerAddress.trim();
     const file=this.cashPhoto();
     if(file&&!this.uploadedCashPhotoId){
       this.uploadingCashPhoto.set(true);
@@ -192,6 +194,7 @@ export class Pos {
       }finally{this.uploadingCashPhoto.set(false);}
     }
     return {items,...(customer_name?{customer_name}:{}),...(customer_contact_number?{customer_contact_number}:{}),
+      ...(customer_address?{customer_address}:{}),
       ...(this.uploadedCashPhotoId?{photo_file_id:this.uploadedCashPhotoId}:{})};
   }
 
@@ -225,7 +228,7 @@ export class Pos {
       this.pending=null;this.uncertain.set(false);this.receipt.set({...receipt,payment_method:original.paymentMethod});
       if(cash){
         this.cashLines=[this.emptyCashLine()];
-        this.cashCustomerName='';this.cashContactNumber='';
+        this.cashCustomerName='';this.cashContactNumber='';this.cashCustomerAddress='';
         this.clearCashPhoto();void this.loadCashMonth();
       }
       else{this.cart.set([]);this.externalRef='';this.poNumber='';this.payment='on_account';this.paymentStatus='unpaid';}

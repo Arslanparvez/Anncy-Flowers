@@ -56,6 +56,7 @@ interface InvoiceConfirmation {
     <div class="invoice-meta">
       <div class="invoice-bill-to"><small>{{i.text('Billed to','فاتورة إلى')}}</small><b><bdi>{{customerName(inv)}}</bdi></b>
         @if(inv.cash_sell && inv.customer_contact_number){<small>{{i.text('Contact number','رقم التواصل')}} <bdi dir="ltr">{{inv.customer_contact_number}}</bdi></small>}
+        @if(inv.cash_sell && inv.customer_address){<small>{{i.text('Address','العنوان')}} <bdi style="white-space:pre-line;overflow-wrap:anywhere">{{inv.customer_address}}</bdi></small>}
       </div>
       <div><small>{{i.text('Company','الشركة')}}</small><b>Anncy Flowers</b></div>
       @if(inv.branch_name_en||inv.branch_name_ar){<div class="invoice-branch"><small>{{i.text('Branch','الفرع')}}</small><b dir="auto">{{i.lang()==='ar'?(inv.branch_name_ar||inv.branch_name_en):(inv.branch_name_en||inv.branch_name_ar)}}</b></div>}

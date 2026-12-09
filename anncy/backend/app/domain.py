@@ -86,6 +86,7 @@ class CashSellDetails(Input):
     photo_file_id: Id | None = None
     customer_name: str | None = Field(default=None, max_length=120)
     customer_contact_number: str | None = Field(default=None, max_length=40, pattern=r"^\+?[\d ().-]*\d[\d ().-]*$")
+    customer_address: str | None = Field(default=None, max_length=500)
 
 
 class CashSell(CashSellLine, CashSellDetails):
