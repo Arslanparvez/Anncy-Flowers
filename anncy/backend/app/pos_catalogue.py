@@ -3,8 +3,8 @@
 Amounts are integer fils (1 KWD = 1,000 fils). Include zero-quantity bill rows:
 they are valid sale items. Keep customer-specific names and barcodes exactly as
 printed, since the supplied bills reuse some barcodes for different descriptions.
-The Trolley-stamped bill belongs to Trolley. No customer receives an automatic
-discount; only the listed unit prices apply unless a discount is entered manually.
+The Trolley-stamped bill belongs to Trolley. Al Multaa receives a 25% automatic
+discount on register sales.
 """
 from copy import deepcopy
 
@@ -29,7 +29,7 @@ CUSTOMERS = [
          product("trolley-bouquet-crazy", "Bouquet Crazy", "باقة كريزي", "895060123758", 3575),
      ]},
     {"id": "anncy-mutlaa", "name_en": "Jamaya Al Multaa City", "name_ar": "جمعية المطلاع التعاونية", "prefix": "MLT",
-     "discount_bps": 0, "products": [
+     "discount_bps": 2500, "products": [
          product("mutlaa-zohour-banch", "Zohour Banch", "زهور ليليم", "895060123734", 4500),
          product("mutlaa-craz-bouquet", "Craz Bouquet", "كرز", "895060123741", 5450),
          product("mutlaa-rose-bouquet", "Rose Bouquet", "جوري", "895060123758", 6250),
@@ -47,6 +47,7 @@ CUSTOMERS = [
          product("saad-liliyem", "Liliyem", "زهور ليليم", "895060123734", 4500),
      ]},
 ]
+AUTOMATIC_DISCOUNTS = {row["id"]: row["discount_bps"] for row in CUSTOMERS}
 
 
 def all_customers(db=None):
@@ -69,7 +70,8 @@ def all_customers(db=None):
 
 def _public_customer(ident, data):
     return {"id": ident, **{field: deepcopy(data.get(field, [] if field == "products" else ""))
-            for field in ("name_en", "name_ar", "prefix", "products")}, "discount_bps": 0}
+            for field in ("name_en", "name_ar", "prefix", "products")},
+            "discount_bps": AUTOMATIC_DISCOUNTS.get(ident, 0)}
 
 
 def configuration(db=None):

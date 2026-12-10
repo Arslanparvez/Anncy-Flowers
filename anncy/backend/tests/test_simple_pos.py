@@ -6,7 +6,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
-from app import core, domain as d
+from app import core, domain as d, pos_catalogue
 from app.demo_store import MemoryDB, atomic
 from app.main import app
 from app.routers import operations
@@ -63,19 +63,24 @@ def test_saad_bill_uses_listed_prices_without_automatic_discount(db):
     assert_no_stock(db)
 
 
-def test_mutlaa_bill_uses_listed_prices_without_automatic_discount(db):
+@pytest.mark.parametrize("requested_discount", [{}, {"discount_type": "fixed", "discount_fils": 500}])
+def test_mutlaa_bill_automatically_applies_25_percent(db, requested_discount):
+    customer = next(row for row in pos_catalogue.CUSTOMERS if row["id"] == "anncy-mutlaa")
+    db.collection(pos_catalogue.CATALOGUE_COLLECTION).document(customer["id"]).set({**customer, "discount_bps": 0})
     result = issue(sale("anncy-mutlaa", [
         {"product_id": "mutlaa-zohour-banch", "qty_milli": 11000},
         {"product_id": "mutlaa-rose-bouquet", "qty_milli": 1000},
         {"product_id": "mutlaa-rose-habbah", "qty_milli": 10000},
         {"product_id": "mutlaa-balloon", "qty_milli": 70000},
-    ], expected_total_fils=127750))
+    ], expected_total_fils=95812, payment_method="on_account", **requested_discount))
     invoice = db.data["invoices/"+result["id"]]
     assert invoice["subtotal_fils"] == 127750
-    assert invoice["discount_fils"] == 0
-    assert invoice["discount_bps"] == 0
-    assert sum(line["total_fils"] for line in invoice["lines"]) == 127750
-    assert sum(line["discount_fils"] for line in invoice["lines"]) == 0
+    assert invoice["discount_type"] == "percent"
+    assert invoice["discount_fils"] == 31938
+    assert invoice["discount_bps"] == 2500
+    assert sum(line["total_fils"] for line in invoice["lines"]) == 95812
+    assert sum(line["discount_fils"] for line in invoice["lines"]) == 31938
+    assert db.data["customer_account_balances/anncy-mutlaa"]["balance_fils"] == 95812
     assert_no_stock(db)
 
 
@@ -140,7 +145,8 @@ def test_authenticated_configuration_and_invoice_api_need_no_branch_or_warehouse
         with TestClient(app) as client:
             config = client.get("/pos/configuration").json()
             assert config["company"]["name_en"] == "Anncy Flowers"
-            assert all(c["discount_bps"] == 0 for c in config["customers"])
+            assert {c["id"]: c["discount_bps"] for c in config["customers"]} == {
+                "anncy-trolley": 0, "anncy-mutlaa": 2500, "anncy-saad": 0}
             assert [c["name_en"] for c in config["customers"]] == [
                 "Trolley", "Jamaya Al Multaa City", "Jamaya Madinat Saad Al Abdullah Cooperative Society"]
             assert [(c["id"], len(c["products"])) for c in config["customers"]] == [

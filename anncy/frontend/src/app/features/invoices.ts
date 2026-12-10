@@ -86,7 +86,7 @@ interface InvoiceConfirmation {
       </div>
       <div class="invoice-totals">
         <div class="row"><span>{{i.text('Subtotal','المجموع الفرعي')}}</span><bdi>{{i.amount(inv.subtotal_fils)}}</bdi></div>
-        <div class="row"><span>{{i.text('Discount','الخصم')}}</span><bdi>{{i.amount(inv.discount_fils)}}</bdi></div>
+        <div class="row"><span>{{i.text('Discount','الخصم')}} (<bdi>{{discountPercentage(inv)}}</bdi>)</span><bdi>{{i.amount(inv.discount_fils)}}</bdi></div>
         <div class="row total"><span>{{inv.payment_method==='on_account'?i.text('Invoice total · unpaid','إجمالي الفاتورة · غير مدفوع'):i.text('Total paid','الإجمالي المدفوع')}}</span><bdi>{{i.amount(inv.total_fils)}}</bdi></div>
         @if(inv.state?.refund_fils){<div class="row"><span>{{inv.inventory_tracked===false||inv.payment_method==='on_account'?i.text('Return credits','أرصدة المرتجعات'):i.text('Refunded','المبلغ المسترد')}}</span><bdi>{{i.amount(inv.state.refund_fils)}}</bdi></div>}
       </div>
@@ -183,6 +183,13 @@ export class Invoices {
   });
   customerName(row:any){const name=this.i.lang()==='ar'?(row.customer_name_ar||row.customer_name_en||row.channel_name_ar||row.channel_name_en):(row.customer_name_en||row.channel_name_en);return name||this.i.text('Walk-in customer','عميل نقدي');}
   customerInitials(row:any){return this.customerName(row).trim().split(/\s+/).slice(0,2).map((word:string)=>word[0]).join('').toUpperCase();}
+  discountPercentage(invoice: { subtotal_fils: number; discount_fils?: number; discount_type?: string; discount_bps?: number }) {
+    const effectiveRate = invoice.subtotal_fils > 0 ? (invoice.discount_fils ?? 0) / invoice.subtotal_fils : 0;
+    const rate = invoice.discount_type === 'percent' && invoice.discount_bps != null
+      ? invoice.discount_bps / 10_000
+      : effectiveRate;
+    return new Intl.NumberFormat(this.i.lang(), { style: 'percent', maximumFractionDigits: 2 }).format(rate);
+  }
   private cancelKey=crypto.randomUUID();private request=0;private activeDetail:string|null=null;
   constructor(){
     const deletedNumber = this.router.currentNavigation()?.extras.state?.['deletedInvoiceNumber'];

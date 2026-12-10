@@ -162,8 +162,30 @@
         @if(line.quantityTouched&&!validQuantity(line.qty)){<small class="quantity-error" [id]="'quantity-error-'+line.p.id" role="alert">{{i.text('Enter a whole-number quantity from 1 to 1,000.','أدخل كمية صحيحة من ١ إلى ١٬٠٠٠.')}}</small>}
       </div>}@empty{<div class="cart-empty"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 16h28l-2 26H12L10 16Zm8 0v-4a6 6 0 0 1 12 0v4"/><path d="M20 28h8m-4-4v8"/></svg><b>{{i.text('Your sale starts here','يبدأ البيع من هنا')}}</b><p>{{i.text('Add a product to build this order.','أضف منتجاً لبدء هذا الطلب.')}}</p></div>}
     </div>
-    <div class="sale-costs"><div class="row"><span>{{i.text('Subtotal','المجموع الفرعي')}}</span><bdi>{{i.amount(subtotal())}}</bdi></div>@if(discountAmount()){<div class="row discount-amount"><span>{{i.text('Discount amount','قيمة الخصم')}}</span><bdi>−{{i.amount(discountAmount())}}</bdi></div>}</div>
-    <details class="sale-extras"><summary><span>{{i.text('Discount & order details','الخصم وتفاصيل الطلب')}}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary><div class="sale-extras-content"><div class="discount-control"><label>{{i.text('Discount','الخصم')}}<select name="discount-type" [disabled]="locked()" [(ngModel)]="discountType"><option value="none">{{i.text('No discount','بدون خصم')}}</option><option value="percent">%</option><option value="fixed">KWD</option></select></label><label>{{i.text('Value','القيمة')}}<input name="discount-value" type="number" min="0" [step]="discountType==='percent'?'0.01':'0.001'" [disabled]="locked()||discountType==='none'" [(ngModel)]="discountValue"></label></div><label>{{i.text('P.O. number (optional)','رقم أمر الشراء (اختياري)')}}<input name="po-number" [disabled]="locked()" [(ngModel)]="poNumber" maxlength="100" [placeholder]="i.text('Enter P.O. number','أدخل رقم أمر الشراء')"></label><label>{{i.text('Order reference (optional)','مرجع الطلب (اختياري)')}}<input name="external-reference" [disabled]="locked()" [(ngModel)]="externalRef" maxlength="120" [placeholder]="i.text('Enter order reference','أدخل مرجع الطلب')"></label></div></details>
+    @let automaticDiscount = automaticDiscountBps();
+    @let discount = discountAmount();
+    <div class="sale-costs">
+      <div class="row"><span>{{i.text('Subtotal','المجموع الفرعي')}}</span><bdi>{{i.amount(subtotal())}}</bdi></div>
+      @if(discount){
+        <div class="row discount-amount">
+          <span>@if(automaticDiscount){ {{i.text('Automatic discount','خصم تلقائي')}} (<bdi>{{automaticDiscount / 100}}%</bdi>) }@else{ {{i.text('Discount amount','قيمة الخصم')}} }</span>
+          <bdi>−{{i.amount(discount)}}</bdi>
+        </div>
+      }
+    </div>
+    <details class="sale-extras">
+      <summary><span>{{automaticDiscount?i.text('Order details','تفاصيل الطلب'):i.text('Discount & order details','الخصم وتفاصيل الطلب')}}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5"/></svg></summary>
+      <div class="sale-extras-content">
+        @if(!automaticDiscount){
+          <div class="discount-control">
+            <label>{{i.text('Discount','الخصم')}}<select name="discount-type" [disabled]="locked()" [(ngModel)]="discountType"><option value="none">{{i.text('No discount','بدون خصم')}}</option><option value="percent">%</option><option value="fixed">KWD</option></select></label>
+            <label>{{i.text('Value','القيمة')}}<input name="discount-value" type="number" min="0" [step]="discountType==='percent'?'0.01':'0.001'" [disabled]="locked()||discountType==='none'" [(ngModel)]="discountValue"></label>
+          </div>
+        }
+        <label>{{i.text('P.O. number (optional)','رقم أمر الشراء (اختياري)')}}<input name="po-number" [disabled]="locked()" [(ngModel)]="poNumber" maxlength="100" [placeholder]="i.text('Enter P.O. number','أدخل رقم أمر الشراء')"></label>
+        <label>{{i.text('Order reference (optional)','مرجع الطلب (اختياري)')}}<input name="external-reference" [disabled]="locked()" [(ngModel)]="externalRef" maxlength="120" [placeholder]="i.text('Enter order reference','أدخل مرجع الطلب')"></label>
+      </div>
+    </details>
     <div class="payment-section">
       <label>{{i.text('Payment status','حالة الدفع')}}<select name="payment-status" [disabled]="locked()" [ngModel]="paymentStatus" (ngModelChange)="changePaymentStatus($event)" required><option value="unpaid">{{i.text('Unpaid · payment pending','غير مدفوع · بانتظار الدفع')}}</option><option value="received">{{i.text('Payment received · paid in full','تم استلام الدفعة · مدفوع بالكامل')}}</option></select></label>
       @if(paymentStatus==='received'){<label>{{i.text('Received by','طريقة الاستلام')}}<select name="payment-method" [disabled]="locked()" [(ngModel)]="payment" required><option value="">{{i.text('Select how payment was received','اختر طريقة استلام الدفعة')}}</option><option value="cash">{{i.text('Cash','نقداً')}}</option><option value="bank_transfer">{{i.text('Bank transfer','تحويل بنكي')}}</option><option value="cheque">{{i.text('Cheque','شيك')}}</option></select></label><p class="payment-help">{{i.text('Use this only when you have actually received the payment.','اختر هذه الحالة فقط عند استلام الدفعة فعلياً.')}}</p>}

@@ -290,7 +290,12 @@ def sale(work: Work, body: d.Sale):
                       "unit": product.get("unit", "pcs"), "qty_milli": item.qty_milli,
                       "unit_price_fils": unit, "gross_fils": d.rounded_ratio(unit * item.qty_milli, 1000),
                       "cost_fils": cost})
-    totals = invoice_totals(lines, body)
+    automatic_discount = configured["discount_bps"] if simple else 0
+    pricing = body
+    if automatic_discount:
+        pricing = body.model_copy(update={"discount_type": "percent", "discount_bps": automatic_discount,
+                                          "discount_fils": 0})
+    totals = invoice_totals(lines, pricing)
     total = totals["total_fils"]
     if body.payment_method == "on_account":
         account(work, body.customer_id, total)

@@ -11,7 +11,7 @@ import { apiError } from '../../core/api-error';
 import { CashSellReportPhoto } from './cash-sell-report-photo';
 
 interface Product { id: string; name_en: string; name_ar: string; barcode: string; sale_price_fils: number; }
-interface Customer { id: string; name_en: string; name_ar: string; prefix: string; products: Product[]; }
+interface Customer { id: string; name_en: string; name_ar: string; prefix: string; discount_bps: number; products: Product[]; }
 interface Branch { id: string; customer_id: string; name_en: string; name_ar: string; }
 interface CartLine { p: Product; qty: number | null; quantityTouched: boolean; }
 interface CashLine { id: number; description: string; amount: number | null; }
@@ -68,7 +68,20 @@ export class Pos {
   currentCustomer(){return this.customers().find(c=>c.id===this.customer);}
   validPayment(){const method=this.pending?.paymentMethod??this.payment;return this.pending?['cash','bank_transfer','cheque','on_account'].includes(method):this.paymentStatus==='unpaid'?method==='on_account':this.paymentStatus==='received'&&['cash','bank_transfer','cheque'].includes(method);}
   changePaymentStatus(status:string){if(this.locked())return;this.paymentStatus=status;this.payment=status==='unpaid'?'on_account':'';}
-  discountAmount(){try{return this.discountType==='percent'?ratio(this.subtotal(),10000,scaled(this.discountValue,2)):this.discountType==='fixed'?scaled(this.discountValue):0;}catch{return 0;}}
+  automaticDiscountBps(){return this.currentCustomer()?.discount_bps??0;}
+  private saleDiscount(){
+    const automatic=this.automaticDiscountBps();
+    const type=automatic?'percent':this.discountType;
+    const bps=automatic||(type==='percent'?scaled(this.discountValue,2):0);
+    const fils=type==='fixed'?scaled(this.discountValue):0;
+    return {type,bps,fils};
+  }
+  discountAmount(){
+    try{
+      const {type,bps,fils}=this.saleDiscount();
+      return type==='percent'?ratio(this.subtotal(),10000,bps):fils;
+    }catch{return 0;}
+  }
   total(){return Math.max(0,this.subtotal()-this.discountAmount());}
   async initialize(){
     if(this.loading())return;this.loading.set(true);this.catalogueError.set('');
@@ -255,12 +268,11 @@ export class Pos {
     if(!this.customer)throw new Error(this.i.text('Select a customer.','اختر العميل.'));
     if(!this.validBranch())throw new Error(this.branchError()||this.i.text('Wait for branches to load and select a branch.','انتظر تحميل الفروع ثم اختر فرعاً.'));
     if(!this.validPayment())throw new Error(this.i.text('Select the payment status and, if received, its method.','اختر حالة الدفع وطريقته إذا استُلم.'));
-    const discountBps=this.discountType==='percent'?scaled(this.discountValue,2):0;
-    const discountFils=this.discountType==='fixed'?scaled(this.discountValue):0;
-    if(discountBps>10000||discountFils>this.subtotal())throw new Error(this.i.text('Discount exceeds the sale value.','الخصم يتجاوز قيمة البيع.'));
+    const {type,bps,fils}=this.saleDiscount();
+    if(bps>10000||fils>this.subtotal())throw new Error(this.i.text('Discount exceeds the sale value.','الخصم يتجاوز قيمة البيع.'));
     return {customer_id:this.customer,branch_id:this.branchId||null,payment_method:this.payment,
       items:this.cart().map(line=>({product_id:line.p.id,qty_milli:line.qty!*1000,expected_price_fils:line.p.sale_price_fils})),
-      discount_type:this.discountType,discount_bps:discountBps,discount_fils:discountFils,expected_total_fils:this.total(),
+      discount_type:type,discount_bps:bps,discount_fils:fils,expected_total_fils:this.total(),
       ...(this.poNumber.trim()?{po_number:this.poNumber.trim()}:{}),external_ref:this.externalRef.trim()||null};
   }
 
