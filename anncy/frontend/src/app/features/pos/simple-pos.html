@@ -107,11 +107,31 @@
 <section class="scope-bar sale-context" [attr.aria-label]="i.text('Sale customer','عميل البيع')">
   <label class="company-field"><span>{{i.text('Selling company','الشركة البائعة')}}</span><div class="company-identity"><img src="/branding/anncy-logo.jpg" alt="" width="36" height="36"><input name="company" value="Anncy Flowers" readonly [attr.aria-label]="i.text('Selling company','الشركة البائعة')"><span class="company-fixed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 10V7a4 4 0 0 1 8 0v3M6 10h12v11H6V10Z"/></svg></span></div></label>
   <label class="customer-field"><span>{{i.text('Customer','العميل')}} <small>{{i.text('Select to load their product prices','اختر لعرض أسعار منتجاته')}}</small></span><select name="customer" [disabled]="locked()||loading()" [ngModel]="customer" (ngModelChange)="changeCustomer($event)"><option value="">{{i.text('Select a customer','اختر العميل')}}</option>@for(c of customers();track c.id){<option [value]="c.id">{{i.name(c)}}</option>}</select></label>
-  @if(customer&&(branchesLoading()||branchError()||availableBranches().length)){<label class="branch-field"><span>{{i.text('Branch','الفرع')}} <small>{{i.text('Required','مطلوب')}}</small></span><select name="branch" [disabled]="locked()||loading()||branchesLoading()||!branchesLoaded()" [(ngModel)]="branchId" required><option value="">{{branchesLoading()?i.text('Loading branches…','جار تحميل الفروع…'):i.text('Select a branch','اختر الفرع')}}</option>@for(branch of availableBranches();track branch.id){<option [value]="branch.id">{{i.name(branch)}}</option>}</select></label>}
+  @if(customer){
+    <label class="branch-field">
+      <span>{{i.text('Branch','الفرع')}} @if(availableBranches().length){<small>{{i.text('Required','مطلوب')}}</small>}</span>
+      <select name="branch" [disabled]="locked()||loading()||branchesLoading()||!branchesLoaded()" [required]="availableBranches().length>0"
+        [ngModel]="addingBranch()?manualBranchOption:branchId" (ngModelChange)="selectBranch($event)">
+        <option value="">{{branchesLoading()?i.text('Loading branches…','جار تحميل الفروع…'):branchesLoaded()&&!availableBranches().length?i.text('No branch','بدون فرع'):i.text('Select a branch','اختر الفرع')}}</option>
+        @for(branch of availableBranches();track branch.id){<option [value]="branch.id">{{i.name(branch)}}</option>}
+        @if(branchesLoaded()){<option [value]="manualBranchOption">{{i.text('Add branch manually','إضافة فرع يدوياً')}}</option>}
+      </select>
+    </label>
+    @if(addingBranch()){
+      <form class="scope-bar pos-branch-entry" (ngSubmit)="saveManualBranch()">
+        <label>{{i.text('Branch name','اسم الفرع')}}
+          <input name="manual-branch-name" [(ngModel)]="manualBranchName" [disabled]="!!pendingBranch()" dir="auto" maxlength="120" required>
+        </label>
+        <button type="button" class="ghost" [disabled]="savingBranch()" (click)="cancelManualBranch()">{{i.text('Cancel','إلغاء')}}</button>
+        <button type="submit" class="primary" [disabled]="savingBranch()||!manualBranchName.trim()">{{savingBranch()?i.text('Saving…','جار الحفظ…'):pendingBranch()?i.text('Retry save','إعادة محاولة الحفظ'):i.text('Save branch','حفظ الفرع')}}</button>
+      </form>
+    }
+  }
 </section>
 @if(loading()){<p class="catalogue-loading" role="status">{{i.text('Loading customers and products…','جار تحميل العملاء والمنتجات…')}}</p>}
 @if(branchesLoading()){<p class="catalogue-loading" role="status">{{i.text('Loading branches…','جار تحميل الفروع…')}}</p>}
 @if(branchError()){<div class="report-error branch-error" role="alert">{{branchError()}} <button type="button" class="ghost" [disabled]="locked()||branchesLoading()" (click)="loadBranches()">{{i.text('Retry branches','إعادة تحميل الفروع')}}</button></div>}
+@if(branchSaveError()){<div class="report-error branch-error" role="alert">{{branchSaveError()}}</div>}
 
 <div class="pos">
   <section class="register-panel">

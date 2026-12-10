@@ -28,6 +28,12 @@ export class Pos {
   readonly i=inject(I18n);readonly api=inject(Api);readonly connection=inject(Connection);
   readonly customers=signal<Customer[]>([]);readonly availableBranches=signal<Branch[]>([]);readonly products=signal<Product[]>([]);
   readonly branchesLoading=signal(false);readonly branchesLoaded=signal(false);readonly branchError=signal('');
+  readonly manualBranchOption='@manual';
+  readonly addingBranch=signal(false);
+  readonly savingBranch=signal(false);
+  readonly branchSaveError=signal('');
+  readonly pendingBranch=signal<{customerId:string;key:string;name_en:string}|null>(null);
+  manualBranchName='';
   readonly cart=signal<CartLine[]>([]);readonly query=signal('');readonly selectedProduct=signal('');
   readonly error=signal('');readonly catalogueError=signal('');readonly notice=signal('');readonly loading=signal(false);readonly saving=signal(false);
   readonly receipt=signal<(IssuedInvoice&{payment_method:string})|null>(null);
@@ -51,7 +57,7 @@ export class Pos {
   private uploadedCashPhotoId:string|null=null;
   readonly validQuantity=isWholeSaleQuantity;
   readonly invalidQuantity=computed(()=>this.cart().some(line=>!this.validQuantity(line.qty)));
-  readonly uncertain=signal(false);readonly locked=computed(()=>this.saving()||this.uncertain());
+  readonly uncertain=signal(false);readonly locked=computed(()=>this.saving()||this.uncertain()||!!this.pendingBranch());
   readonly shown=computed(()=>this.products().filter(p=>`${p.name_en} ${p.name_ar} ${p.barcode}`.toLowerCase().includes(this.query().trim().toLowerCase())));
   readonly selected=computed(()=>this.products().find(p=>p.id===this.selectedProduct()));
   readonly subtotal=computed(()=>this.cart().reduce((sum,line)=>sum+(this.validQuantity(line.qty)?line.p.sale_price_fils*line.qty!:0),0));
@@ -75,22 +81,69 @@ export class Pos {
     const customer=this.currentCustomer();this.products.set(customer?.products??[]);this.discountType='none';this.discountValue=0;
     void this.loadBranches();
   }
-  async loadBranches(){
+  async loadBranches(previousBranchId=''){
     if(this.locked())return;
     const customerId=this.customer,request=++this.branchRequest;
+    this.cancelManualBranch();
     this.branchId='';this.availableBranches.set([]);this.branchesLoaded.set(false);this.branchError.set('');this.branchesLoading.set(!!customerId);
     if(!customerId)return;
     try{
-      const branches=await firstValueFrom(this.api.get<Branch[]>(`pos/companies/${encodeURIComponent(customerId)}/branches`).pipe(timeout(20000)));
+      const branches=await firstValueFrom(this.api.get<Branch[]>(this.branchesPath(customerId)).pipe(timeout(20000)));
       if(request!==this.branchRequest)return;
       this.availableBranches.set(branches);this.branchesLoaded.set(true);
+      if(branches.some(branch=>branch.id===previousBranchId))this.branchId=previousBranchId;
     }catch(error){
       if(request!==this.branchRequest)return;
       this.branchError.set(apiError(error,this.i.text('Could not load branches. Check the connection and retry.','تعذر تحميل الفروع. تحقق من الاتصال وأعد المحاولة.')));
     }finally{if(request===this.branchRequest)this.branchesLoading.set(false);}
   }
+  private branchesPath(customerId:string){return `pos/companies/${encodeURIComponent(customerId)}/branches`;}
+
+  selectBranch(value:string){
+    if(this.locked()||!this.branchesLoaded())return;
+    if(value===this.manualBranchOption){
+      this.addingBranch.set(true);
+      return;
+    }
+    this.cancelManualBranch();
+    this.branchId=value;
+  }
+
+  cancelManualBranch(){
+    const needsRefresh=!!this.pendingBranch();
+    this.pendingBranch.set(null);
+    this.addingBranch.set(false);
+    this.manualBranchName='';
+    this.branchSaveError.set('');
+    if(needsRefresh)void this.loadBranches(this.branchId);
+  }
+
+  async saveManualBranch(){
+    if(!this.addingBranch()||!this.customer||this.savingBranch())return;
+    const name=this.manualBranchName.trim();
+    if(!name)return;
+    const request=this.pendingBranch()??{customerId:this.customer,name_en:name,key:crypto.randomUUID()};
+    this.pendingBranch.set(request);
+    this.savingBranch.set(true);
+    this.branchSaveError.set('');
+    try{
+      const saved=await firstValueFrom(this.api.post<Branch>(this.branchesPath(request.customerId),
+        {name_en:request.name_en},request.key).pipe(timeout(20000)));
+      this.availableBranches.update(branches=>[...branches.filter(branch=>branch.id!==saved.id),saved]);
+      this.branchId=saved.id;
+      this.pendingBranch.set(null);
+      this.cancelManualBranch();
+    }catch(error){
+      const {status=0}=error as {status?:number};
+      if(status>0&&status<500&&status!==408&&status!==429)this.pendingBranch.set(null);
+      this.branchSaveError.set(this.pendingBranch()
+        ? this.i.text('Could not confirm the new branch. Retry saving the same name.','تعذر تأكيد الفرع الجديد. أعد محاولة حفظ الاسم نفسه.')
+        : apiError(error,this.i.text('Could not save the branch.','تعذر حفظ الفرع.')));
+    }finally{this.savingBranch.set(false);}
+  }
+
   validBranch(){
-    return !!this.pending||(this.branchesLoaded()&&!this.branchesLoading()&&!this.branchError()
+    return !!this.pending||(!this.addingBranch()&&this.branchesLoaded()&&!this.branchesLoading()&&!this.branchError()
       &&(!this.availableBranches().length||this.availableBranches().some(branch=>branch.id===this.branchId)));
   }
   add(p:Product){if(this.locked()||!this.customer||!this.products().some(row=>row.id===p.id))return;this.receipt.set(null);this.notice.set('');this.cart.update(rows=>rows.some(x=>x.p.id===p.id)?rows.map(x=>x.p.id===p.id?{...x,qty:this.validQuantity(x.qty)?x.qty!+1:1,quantityTouched:true}:x):[...rows,{p,qty:1,quantityTouched:false}]);}
@@ -213,7 +266,7 @@ export class Pos {
 
   async complete(){
     const cash=this.cashMode();
-    if(this.saving()||(!cash&&!this.cart().length))return;
+    if(this.saving()||(!cash&&(!this.cart().length||this.addingBranch())))return;
     if(!cash&&this.invalidQuantity()){this.cart.update(rows=>rows.map(line=>({...line,quantityTouched:true})));return;}
     this.error.set('');this.notice.set('');this.receipt.set(null);this.saving.set(true);
     try{
