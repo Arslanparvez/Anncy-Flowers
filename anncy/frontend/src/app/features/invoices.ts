@@ -103,7 +103,7 @@ interface InvoiceConfirmation {
       <form class="invoice-cancel-body" (ngSubmit)="openConfirmation(invoiceConfirmation,'delete')">
         <div>
           <h2>{{i.text('Delete invoice','حذف الفاتورة')}} <bdi>{{inv.number}}</bdi></h2>
-          <p class="muted">{{i.text('The invoice is removed from the journal. Its number and accounting history are retained.','تُزال الفاتورة من السجل مع الاحتفاظ برقمها وسجلها المحاسبي.')}}</p>
+          <p class="muted">{{i.text('The invoice is removed from the journal and its accounting history is kept. The next number follows the highest invoice left in this series.','تُزال الفاتورة من السجل مع الاحتفاظ بسجلها المحاسبي. يتبع الرقم التالي أعلى رقم فاتورة متبقٍ في هذه السلسلة.')}}</p>
           @if(inv.status!=='cancelled'&&inv.payment_method!=='on_account'){
             <p class="muted">{{i.text('Deleting also records a reversal of the checkout payment.','يؤدي الحذف أيضاً إلى تسجيل عكس الدفعة المحصّلة عند البيع.')}}</p>
           }
@@ -121,7 +121,7 @@ interface InvoiceConfirmation {
   @let deleting = confirmation?.action === 'delete';
   <h2 id="invoice-confirmation-title">{{deleting ? i.text('Delete invoice','حذف الفاتورة') : i.text('Cancel invoice','إلغاء الفاتورة')}} <bdi>{{confirmation?.number}}</bdi>{{i.text('?','؟')}}</h2>
   <p id="invoice-confirmation-description">{{deleting
-    ? i.text('The invoice will be removed from the journal. Its number and accounting history will be retained.','ستُزال الفاتورة من السجل مع الاحتفاظ برقمها وسجلها المحاسبي.')
+    ? i.text('The invoice will be removed from the journal and its accounting history will be kept. The next number follows the highest invoice left in this series.','ستُزال الفاتورة من السجل مع الاحتفاظ بسجلها المحاسبي. يتبع الرقم التالي أعلى رقم فاتورة متبقٍ في هذه السلسلة.')
     : i.text('The invoice will be marked cancelled. Its number stays reserved and any outstanding amount is reversed.','ستُسجّل الفاتورة كملغاة، وسيبقى رقمها محجوزاً ويُعكس أي مبلغ مستحق.')}}</p>
   <div class="invoice-confirmation-actions">
     <button type="button" class="ghost" autofocus (click)="invoiceConfirmation.close('keep')">{{i.text('Keep invoice','الإبقاء على الفاتورة')}}</button>

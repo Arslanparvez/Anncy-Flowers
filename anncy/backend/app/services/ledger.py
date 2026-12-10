@@ -216,6 +216,40 @@ def invoice_totals(lines, pricing: d.InvoicePricing):
             "discount_type": pricing.discount_type, "discount_bps": pricing.discount_bps}
 
 
+def _invoice_counter_id(customer_id, prefix):
+    if prefix == pos_catalogue.CASH_SELL_PREFIX:
+        return "cash-sell"
+    return f"customer:{customer_id}" if customer_id and prefix != "POS" else "shared-pos"
+
+
+def _last_retained_invoice_sequence(work, counter_id, sequence, deleting_id=None):
+    # Walk only the deleted tail. A missing number can be a manually set start.
+    while sequence >= 0:
+        query = work.db.collection("invoices").where("sequence", "==", sequence).select(["customer_id", "prefix"])
+        ids = []
+        for snapshot in work.tx.get(query):
+            invoice = snapshot.to_dict()
+            if _invoice_counter_id(invoice.get("customer_id"), invoice.get("prefix")) == counter_id:
+                ids.append(snapshot.id)
+        if not ids:
+            break
+        state_ids = [ident for ident in ids if ident != deleting_id]
+        if state_ids:
+            work.prefetch([("invoice_state", ident) for ident in state_ids])
+        if any(not (work.read("invoice_state", ident, required=False) or {}).get("deleted") for ident in state_ids):
+            break
+        sequence -= 1
+    return sequence
+
+
+def _next_invoice_sequence(work, counter_id):
+    counter = work.read("invoice_counters", counter_id, required=False) or {}
+    sequence = int(counter.get("last_value", 0))
+    if counter and not counter.get("tracks_deletions"):
+        sequence = _last_retained_invoice_sequence(work, counter_id, sequence)
+    return sequence + 1
+
+
 def sale(work: Work, body: d.Sale):
     simple = body.channel_id == pos_catalogue.CHANNEL_ID
     invoice_header_reference = None
@@ -249,8 +283,6 @@ def sale(work: Work, body: d.Sale):
         customer = work.read("customers", body.customer_id, active=True) if body.customer_id else None
     if channel["group"] == "wholesale" and not customer:
         raise HTTPException(422, "Wholesale invoices require a customer/company")
-    counter_id = f"customer:{body.customer_id}" if customer else "shared-pos"
-    counter = work.read("invoice_counters", counter_id, required=False) or {}
     prefix = customer.get("prefix") if customer else "POS"
     if customer:
         if not prefix or not isinstance(prefix, str):
@@ -261,7 +293,8 @@ def sale(work: Work, body: d.Sale):
     external_key = key(body.channel_id, body.branch_id, body.external_ref) if body.external_ref else None
     if external_key and work.read("external_orders", external_key, required=False):
         raise HTTPException(409, "This platform order reference is already invoiced")
-    value = int(counter.get("last_value", 0)) + 1
+    counter_id = _invoice_counter_id(body.customer_id, prefix)
+    value = _next_invoice_sequence(work, counter_id)
     number = f"{prefix}#{value:02d}" if customer else f"POS-{value:05d}"
     lines = []
     for item in body.items:
@@ -336,9 +369,8 @@ def cash_sell(work: Work, body: d.CashSell | d.CashSellItems):
             raise HTTPException(409, "This product photo is already attached to an invoice")
         work.put("file_metadata", body.photo_file_id, {**photo, "invoice_id": work.id})
     prefix = reserve(work, pos_catalogue.CASH_SELL_OWNER, "Cash Sell", pos_catalogue.CASH_SELL_PREFIX, None)
-    counter_id = "cash-sell"
-    counter = work.read("invoice_counters", counter_id, required=False) or {}
-    value = counter.get("last_value", 0) + 1
+    counter_id = _invoice_counter_id(None, prefix)
+    value = _next_invoice_sequence(work, counter_id)
     items = body.items if isinstance(body, d.CashSellItems) else [body]
     lines = [{
         "product_id": f"cash-sell-description-{index + 1}" if index else "cash-sell-description",
@@ -373,7 +405,8 @@ def _write_invoice(work, record, counter_id, external_key=None):
         work.put(f"invoices/{work.id}/lines", f"{index:03d}", line)
     work.source("invoices", record)
     work.put("invoice_state", work.id, {"cancelled": False, "returned": {}, "refund_fils": 0})
-    work.put("invoice_counters", counter_id, {"last_value": record["sequence"]})
+    counter = work.read("invoice_counters", counter_id, required=False) or {}
+    work.put("invoice_counters", counter_id, {**counter, "last_value": record["sequence"], "tracks_deletions": True})
     if external_key:
         work.put("external_orders", external_key, {"invoice_id": work.id})
     return {"id": work.id, "number": record["number"], "total_fils": record["total_fils"], "channel_id": record["channel_id"],
@@ -458,6 +491,18 @@ def can_delete_invoice(invoice, state):
                 and not state.get("returned") and not state.get("refund_fils"))))
 
 
+def _rewind_invoice_counter(work, invoice_id, invoice):
+    counter_id = _invoice_counter_id(invoice.get("customer_id"), invoice.get("prefix"))
+    counter = work.read("invoice_counters", counter_id, required=False)
+    if not counter:
+        return
+    last_value = int(counter.get("last_value", 0))
+    if counter.get("tracks_deletions") and invoice.get("sequence") != last_value:
+        return
+    sequence = _last_retained_invoice_sequence(work, counter_id, last_value, deleting_id=invoice_id)
+    work.put("invoice_counters", counter_id, {**counter, "last_value": sequence, "tracks_deletions": True})
+
+
 def delete_invoice(invoice_id):
     def run(work: Work, body: d.InvoiceDeletion):
         if not is_admin(work.actor):
@@ -470,6 +515,7 @@ def delete_invoice(invoice_id):
             raise HTTPException(409, "This invoice has changed. Reload it before deleting.")
         if not state.get("cancelled"):
             _reverse_invoice(work, invoice_id, invoice, state, body.reason)
+        _rewind_invoice_counter(work, invoice_id, invoice)
         work.put("invoice_state", invoice_id, {**state, "cancelled": True, "deleted": True})
         work.source("invoice_deletions", {"invoice_id": invoice_id, "number": invoice["number"],
                     "customer_id": invoice.get("customer_id"), "reason": body.reason}, invoice_id)

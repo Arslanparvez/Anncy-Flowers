@@ -48,7 +48,7 @@ def test_non_admin_cannot_delete_even_with_general_access_or_wildcard_permission
     assert not list(db.collection("invoice_deletions").stream())
 
 
-def test_admin_delete_hides_invoice_reverses_balance_once_and_keeps_number_reserved(setup):
+def test_admin_delete_hides_invoice_reverses_balance_once_and_reuses_last_number(setup):
     db, client, _ = setup
     issued = issue()
     ident = issued["id"]
@@ -79,7 +79,11 @@ def test_admin_delete_hides_invoice_reverses_balance_once_and_keeps_number_reser
     assert db.data[f"invoices/{ident}"] == source
     assert db.data[f"invoice_deletions/{ident}"]["actor_uid"] == ADMIN["id"]
     assert db.data[f"invoice_deletions/{ident}"]["reason"] == "Duplicate entry"
-    assert issue("invoice-after-deletion")["number"] == "TRL#02"
+    replacement = issue("invoice-after-deletion")
+    assert replacement["number"] == "TRL#01"
+    assert replacement["id"] != ident
+    assert issue() == issued
+    assert client.get(f'/invoices/{replacement["id"]}').status_code == 200
 
 
 def test_admin_can_remove_a_cancelled_invoice_without_reversing_it_twice(setup):
@@ -90,6 +94,46 @@ def test_admin_can_remove_a_cancelled_invoice_without_reversing_it_twice(setup):
     assert delete(client, ident).status_code == 200
     assert db.data[f"cancellations/{ident}"] == cancellation
     assert db.data["customer_account_balances/anncy-trolley"]["balance_fils"] == 0
+
+
+def test_deleting_the_tail_reuses_highest_remaining_number_plus_one(setup):
+    db, client, _ = setup
+    db.collection("invoice_counters").document("customer:anncy-trolley").set({"last_value": 694})
+    invoices = {number: issue(f"trolley-sale-{number}") for number in range(695, 702)}
+    for number in (697, 699, 701, 696, 698):
+        assert delete(client, invoices[number]["id"], f"delete-trolley-{number}").status_code == 200
+    assert db.data["invoice_counters/customer:anncy-trolley"]["last_value"] == 700
+    assert delete(client, invoices[700]["id"], "delete-trolley-700").status_code == 200
+    assert db.data["invoice_counters/customer:anncy-trolley"]["last_value"] == 695
+    assert issue("trolley-sale-replacement")["number"] == "TRL#696"
+
+
+def test_next_sale_repairs_old_deletions_and_retains_configured_start(setup):
+    db, client, _ = setup
+    counter = db.collection("invoice_counters").document("customer:anncy-trolley")
+    counter.set({"last_value": 695})
+    first = issue("previous-sale-696")
+    second = issue("previous-sale-697")
+    assert delete(client, first["id"], "previous-delete-696").status_code == 200
+    assert delete(client, second["id"], "previous-delete-697").status_code == 200
+    counter.set({"last_value": 697})  # The old delete path left its counter here.
+    assert issue("repair-deleted-suffix")["number"] == "TRL#696"
+
+
+def test_rewind_keeps_cancelled_invoices_and_other_series_reserved(setup):
+    db, client, _ = setup
+    first = issue()
+    second = issue("trolley-second-sale")
+    ledger.execute(f'invoice.cancel:{first["id"]}', d.Cancel(reason="Order cancelled"), ADMIN,
+                   "cancel-first-sale", ledger.cancellation(first["id"]))
+    body = d.CashSell(description="Walk-in flowers", amount_fils=1000)
+    cash = ledger.execute("invoice.create", body, ADMIN, "cash-first-sale", ledger.cash_sell)
+    assert cash["number"] == "CS#01"
+    assert delete(client, second["id"], "delete-second-sale").status_code == 200
+    assert issue("trolley-third-sale")["number"] == "TRL#02"
+    assert db.data["invoice_counters/cash-sell"]["last_value"] == 1
+    assert delete(client, cash["id"], "delete-cash-sale").status_code == 200
+    assert ledger.execute("invoice.create", body, ADMIN, "cash-next-sale", ledger.cash_sell)["number"] == "CS#01"
 
 
 def test_admin_cannot_delete_a_stale_invoice_or_one_with_a_return(setup):
