@@ -16,6 +16,11 @@
         <label>{{ i.text('Invoice date', 'تاريخ الفاتورة') }}
           <input type="date" name="edit-invoice-date" [(ngModel)]="invoiceDate" [max]="today" required>
         </label>
+        <label>{{ i.text('Reason for edit (required)', 'سبب التعديل (مطلوب)') }}
+          <input name="edit-reason" [(ngModel)]="reason" minlength="3" maxlength="500" required
+            [placeholder]="i.text('For example: Correct description', 'مثال: تصحيح الوصف')" aria-describedby="edit-reason-help">
+          <small id="edit-reason-help" class="muted">{{i.text('Enter at least 3 characters to save your changes.', 'أدخل 3 أحرف على الأقل لحفظ التغييرات.')}}</small>
+        </label>
         @if(!invoice().cash_sell){
         <label>{{ i.text('Branch', 'الفرع') }}
           <select name="edit-branch" [(ngModel)]="branchId" [disabled]="loading()">
@@ -83,10 +88,12 @@
         </div>
         @if (!preview) { <p class="muted">{{ i.text('Enter whole quantities and a valid discount. Keep at least one product.', 'أدخل كميات صحيحة وخصماً صالحاً وأبقِ منتجاً واحداً على الأقل.') }}</p> }
       }
-      <label>{{ i.text('Reason for edit', 'سبب التعديل') }}
-        <input name="edit-reason" [(ngModel)]="reason" minlength="3" maxlength="500" required>
-      </label>
     </fieldset>
+    @if(!pending && reason.trim().length < 3){
+      <p class="muted" role="status">{{i.text('To save, enter a reason for edit above (at least 3 characters).', 'للحفظ، أدخل سبب التعديل أعلاه (3 أحرف على الأقل).')}}</p>
+    }@else if(!pending && (editForm.invalid || (invoice().cash_sell && !cashDetails()))){
+      <p class="report-error" role="status">{{i.text('Check the date, required descriptions and amounts before saving.', 'تحقق من التاريخ والأوصاف المطلوبة والمبالغ قبل الحفظ.')}}</p>
+    }
     <div class="edit-actions">
       <strong>{{ i.text('Invoice total', 'إجمالي الفاتورة') }} <bdi>{{ i.amount(invoice().cash_sell ? cashTotal() : (preview?.expected_total_fils ?? invoice().total_fils)) }}</bdi></strong>
       <button type="button" class="ghost" [disabled]="saving() || !!pending" (click)="closed.emit()">{{ i.text('Close editor', 'إغلاق التعديل') }}</button>

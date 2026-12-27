@@ -268,7 +268,8 @@ def sale(work: Work, body: d.Sale):
         # transactional prefix reservation and company-wide invoice counter.
         from .invoice_prefixes import reserve
         existing = work.read("customers", body.customer_id, required=False)
-        invoice_header_reference = (existing or {}).get("invoice_header_reference")
+        invoice_header_reference = ((existing or {}).get("invoice_header_reference")
+                                    or pos_catalogue.CUSTOMER_HEADER_REFERENCES.get(body.customer_id))
         prefix = reserve(work, body.customer_id, configured["name_en"],
                          (existing or {}).get("prefix") or configured["prefix"], existing)
         customer = {k: v for k, v in configured.items() if k != "products"}

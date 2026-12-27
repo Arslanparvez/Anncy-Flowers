@@ -4,6 +4,8 @@ h3 { margin: 12px 0 0; font-size: .95rem; }
 fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
 .edit-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 0 12px; }
 label { min-width: 0; }
+textarea { width: 100%; min-height: 90px; box-sizing: border-box; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: inherit; font: inherit; line-height: 1.6; resize: vertical; }
+textarea:focus { outline: 2px solid #abcbb8; outline-offset: 1px; }
 .edit-product, .edit-add-product { display: grid; gap: 12px; align-items: end; }
 .edit-product { grid-template-columns: minmax(0, 1fr) minmax(90px, 140px) auto; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .edit-product label, .edit-add-product label { margin: 0; }
