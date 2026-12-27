@@ -36,5 +36,9 @@
 .expense-row-actions { display: flex; gap: 6px; }
 .expense-delete-icon { display: grid; place-items: center; width: 36px; min-height: 36px; padding: 0; color: #a53232; }
 .expense-delete-icon svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.5; }
+.vendor-picker-row { display: grid; grid-template-columns: minmax(0, 1fr) 36px; align-items: center; gap: 8px; margin-top: 8px; }
+.vendor-picker-row select, .vendor-picker-row .expense-delete-icon { margin: 0; }
 .expense-records-heading { flex-wrap: wrap; }
 .expense-records-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+
+

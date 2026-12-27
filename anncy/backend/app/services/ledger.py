@@ -919,15 +919,26 @@ def supplier_payment(work: Work, body: d.SupplierPayment):
 
 def expense_vendor(work: Work, body: d.ExpenseVendor):
     name = normalized_name(body.name)
-    for vendor in DEFAULT_VENDORS:
-        if vendor["name"].casefold() == name.casefold():
-            return dict(vendor)
-    ident = key("expense-vendor", name.casefold())
+    default = next((vendor for vendor in DEFAULT_VENDORS if vendor["name"].casefold() == name.casefold()), None)
+    ident = default["id"] if default else key("expense-vendor", name.casefold())
     existing = work.read("expense_vendors", ident, required=False)
-    if existing:
+    if existing and existing.get("active", True):
         return {"id": ident, "name": existing["name"]}
-    work.source("expense_vendors", {"name": name}, ident)
+    if default and not existing:
+        return dict(default)
+    name = (default or existing or {}).get("name", name)
+    work.source("expense_vendors", {"name": name, "active": True}, ident)
     return {"id": ident, "name": name}
+
+
+def delete_expense_vendor(ident):
+    def run(work: Work, body):
+        vendor = work.read("expense_vendors", ident, required=False) or default_vendor(ident)
+        if not vendor:
+            raise HTTPException(404, "Vendor not found")
+        work.put("expense_vendors", ident, {**vendor, "active": False, "updated_at": work.now})
+        return {"id": ident}
+    return run
 
 
 def _expense_fields(work: Work, body: d.Expense, previous=None):
@@ -937,7 +948,11 @@ def _expense_fields(work: Work, body: d.Expense, previous=None):
         if body.vendor_id == previous.get("vendor_id") and previous.get("vendor_name"):
             vendor_name = previous["vendor_name"]
         else:
-            vendor = default_vendor(body.vendor_id) or work.read("expense_vendors", body.vendor_id)
+            vendor = work.read("expense_vendors", body.vendor_id, required=False) or default_vendor(body.vendor_id)
+            if not vendor:
+                raise HTTPException(404, "Vendor not found")
+            if vendor.get("active") is False:
+                raise HTTPException(422, "Select an active vendor")
             vendor_name = vendor["name"]
     if body.receipt_file_id and body.receipt_file_id != previous.get("receipt_file_id"):
         file = work.read("file_metadata", body.receipt_file_id)

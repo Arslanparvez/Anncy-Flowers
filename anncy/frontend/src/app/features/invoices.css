@@ -65,7 +65,7 @@ td.invoice-amount-column{font-weight:600}
 .cash-invoice-lines .cash-amount-column{width:160px}
 .cash-invoice-lines td{vertical-align:top}
 .cash-invoice-lines td:first-child{white-space:normal}
-.cash-line-description{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;text-align:start}
+.cash-line-description{width:60%;max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.65;text-align:start}
 @media print{.cash-invoice-lines .cash-amount-column{width:38mm}}
 .invoice-bottom{display:flex;gap:2rem;justify-content:space-between;align-items:flex-end;padding-top:1.5rem}
 .invoice-order-notes{min-width:0;flex:1;font-size:.875rem;overflow-wrap:anywhere}

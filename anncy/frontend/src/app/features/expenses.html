@@ -19,14 +19,18 @@
           <label>{{i.text('Category','الفئة')}}<select name="expense-category" [(ngModel)]="form.category" required>@for(c of categories;track c[0]){<option [value]="c[0]">{{i.text(c[1],c[2])}}</option>}</select></label>
         </div>
         <div class="expense-vendor-field">
-          <label>{{i.text('Vendor','المورد')}}<select name="expense-vendor" [ngModel]="addingVendor()?'__add_vendor__':form.vendor_id" (ngModelChange)="selectVendor($event)" [disabled]="vendorsLoading()">
+          <label for="expense-vendor-select">{{i.text('Vendor','المورد')}}</label>
+          <div class="vendor-picker-row">
+          <select id="expense-vendor-select" name="expense-vendor" [ngModel]="addingVendor()?'__add_vendor__':form.vendor_id" (ngModelChange)="selectVendor($event)" [disabled]="vendorsLoading()">
             <option value="">{{i.text('Select vendor (optional)','اختر المورد (اختياري)')}}</option>
             @for(vendor of vendors();track vendor.id){<option [value]="vendor.id">{{vendor.name}}</option>}
             @if(editing();as record){
               @if(record.vendor_id&&!hasVendor(record.vendor_id)){<option [value]="record.vendor_id">{{record.vendor_name||record.vendor_id}}</option>}
             }
             <option value="__add_vendor__">{{i.text('+ Add new vendor','+ إضافة مورد جديد')}}</option>
-          </select></label>
+          </select>
+          <button type="button" class="ghost expense-delete-icon" [disabled]="locked()||vendorsLoading()||addingVendor()||!hasVendor(form.vendor_id)" [attr.aria-label]="i.text('Delete selected vendor','حذف المورد المحدد')" [attr.title]="i.text('Delete selected vendor','حذف المورد المحدد')" (click)="openVendorDelete(vendorDelete)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16m-14 0 1 14h10l1-14M9 7V4h6v3m-5 4v6m4-6v6"/></svg></button>
+          </div>
           @if(vendorError()){<p class="expense-vendor-error" role="alert">{{vendorError()}}</p><button type="button" class="ghost" [disabled]="vendorsLoading()" (click)="loadVendors()">{{i.text('Retry loading vendors','إعادة تحميل الموردين')}}</button>}
           @if(addingVendor()){
             <div class="expense-add-vendor">
@@ -100,6 +104,19 @@
     <div class="invoice-confirmation-actions">
       <button type="button" class="ghost" autofocus [disabled]="deleting()" (click)="expenseDelete.close()">{{i.text('Cancel','إلغاء')}}</button>
       <button type="button" class="danger" [disabled]="deleting()" (click)="confirmDelete(expenseDelete)">{{deleting()?i.text('Deleting…','جار الحذف…'):i.text('Delete expense','حذف المصروف')}}</button>
+    </div>
+  }
+</dialog>
+
+<dialog #vendorDelete class="invoice-confirmation" aria-labelledby="vendor-delete-title" (cancel)="deleting()&&$event.preventDefault()" (close)="!vendorDelete.open&&vendorDeleteTarget.set(null)">
+  @if(vendorDeleteTarget();as target){
+    <h2 id="vendor-delete-title">Delete vendor?</h2>
+    <p><bdi>{{target.vendor.name}}</bdi></p>
+    <p>This removes the vendor from the choices. Past expenses keep their vendor details.</p>
+    @if(deleteError()){<p class="report-error" role="alert">{{deleteError()}}</p>}
+    <div class="invoice-confirmation-actions">
+      <button type="button" class="ghost" autofocus [disabled]="deleting()" (click)="vendorDelete.close()">Cancel</button>
+      <button type="button" class="danger" [disabled]="deleting()" (click)="confirmVendorDelete(vendorDelete)">{{deleting()?'Deleting...':'Delete vendor'}}</button>
     </div>
   }
 </dialog>

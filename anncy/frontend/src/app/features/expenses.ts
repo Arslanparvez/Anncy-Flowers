@@ -37,6 +37,7 @@ export class Expenses {
   readonly rows=signal<ExpenseRecord[]>([]);
   readonly editing=signal<ExpenseRecord|null>(null);
   readonly deleteTarget=signal<{row:ExpenseRecord;key:string}|null>(null);
+  readonly vendorDeleteTarget=signal<{vendor:Vendor;key:string}|null>(null);
   readonly deleting=signal(false);
   readonly deleteError=signal('');
   readonly cursor=signal<string|null>(null);
@@ -109,6 +110,30 @@ export class Expenses {
   selectVendor(value:string){
     if(value==='__add_vendor__'){this.addingVendor.set(true);this.newVendorError.set('');return;}
     this.form.vendor_id=value;this.addingVendor.set(false);
+  }
+
+
+  openVendorDelete(dialog:HTMLDialogElement){
+    const vendor=this.vendors().find(row=>row.id===this.form.vendor_id);
+    if(!vendor||this.locked())return;
+    this.vendorDeleteTarget.set({vendor,key:crypto.randomUUID()});
+    this.deleteError.set('');
+    this.changeDetector.detectChanges();
+    dialog.showModal();
+  }
+  async confirmVendorDelete(dialog:HTMLDialogElement){
+    const target=this.vendorDeleteTarget();
+    if(!target||this.locked())return;
+    this.deleting.set(true);this.deleteError.set('');
+    try{
+      await firstValueFrom(this.api.post('expense-vendors/'+encodeURIComponent(target.vendor.id)+'/delete',{},target.key).pipe(timeout(20000)));
+      this.vendors.update(rows=>rows.filter(row=>row.id!==target.vendor.id));
+      if(!this.editing()&&this.form.vendor_id===target.vendor.id)this.form.vendor_id='';
+      if(this.filterVendor===target.vendor.id)this.filterVendor='';
+      dialog.close();
+      this.message.set(this.i.text('Vendor deleted.','?? ??? ??????.'));
+    }catch(error){this.deleteError.set(apiError(error,this.i.text('Could not delete vendor. Try again.','???? ??? ??????. ??? ????????.')));}
+    finally{this.deleting.set(false);}
   }
 
   async addVendor(){

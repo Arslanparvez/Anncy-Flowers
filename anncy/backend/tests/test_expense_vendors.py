@@ -230,3 +230,19 @@ def test_overlarge_period_does_not_return_a_partial_total(client):
     response = client.get("/records/expenses", params={"start": "2026-11-01", "end": "2026-11-30"})
     assert response.status_code == 422
     assert "shorter date range" in response.json()["detail"]
+
+def test_delete_vendor_preserves_expenses_and_can_restore(client):
+    client, db = client
+    issued = post_expense(client, "vendor-delete-expense", vendor_id="uni-party").json()
+    headers = {"Idempotency-Key": "vendor-delete-request"}
+    path = "/expense-vendors/uni-party/delete"
+    response = client.post(path, json={}, headers=headers)
+    assert response.status_code == 200
+    assert client.post(path, json={}, headers=headers).json() == response.json()
+    assert not any(row["id"] == "uni-party" for row in client.get("/expense-vendors").json())
+    assert db.data["expenses/" + issued["id"]]["vendor_name"] == "Uni Party"
+    assert post_expense(client, "deleted-vendor-expense", vendor_id="uni-party").status_code == 422
+    restored = client.post("/expense-vendors", json={"name": "Uni Party"},
+                           headers={"Idempotency-Key": "restore-vendor-request"})
+    assert restored.status_code == 201
+    assert any(row["id"] == "uni-party" for row in client.get("/expense-vendors").json())

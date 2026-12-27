@@ -238,13 +238,23 @@ def expense_vendors(user=Depends(current_user)):
     snapshots = list(get_db().collection("expense_vendors").limit(1001).stream())
     if len(snapshots) > 1000:
         raise HTTPException(422, "Vendor catalogue exceeds 1000 custom vendors")
-    custom = [{"id": row.id, "name": row.to_dict()["name"]} for row in snapshots]
-    return [dict(vendor) for vendor in DEFAULT_VENDORS] + sorted(custom, key=lambda row: row["name"].casefold())
+    saved = {row.id: row.to_dict() for row in snapshots}
+    vendors = {vendor["id"]: dict(vendor) for vendor in DEFAULT_VENDORS}
+    vendors.update({ident: {"id": ident, "name": row["name"]} for ident, row in saved.items()})
+    default_ids = {vendor["id"] for vendor in DEFAULT_VENDORS}
+    active = [vendor for ident, vendor in vendors.items() if saved.get(ident, {}).get("active", True)]
+    return [vendor for vendor in active if vendor["id"] in default_ids] + sorted(
+        [vendor for vendor in active if vendor["id"] not in default_ids], key=lambda row: row["name"].casefold())
 
 
 @router.post("/expense-vendors", status_code=201)
 def add_expense_vendor(body: d.ExpenseVendor, idempotency_key: Key, user=Depends(current_user)):
     return l.execute("expense-vendor.create", body, user, idempotency_key, l.expense_vendor)
+
+
+@router.post("/expense-vendors/{vendor_id}/delete")
+def delete_expense_vendor(vendor_id: d.Id, body: d.Input, idempotency_key: Key, user=Depends(current_user)):
+    return l.execute(f"expense-vendor.delete:{vendor_id}", body, user, idempotency_key, l.delete_expense_vendor(vendor_id))
 
 
 def _matching_expenses(start, end, vendor_id, category):
