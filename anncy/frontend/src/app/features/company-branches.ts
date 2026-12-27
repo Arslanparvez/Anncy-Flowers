@@ -22,6 +22,11 @@ export class CompanyBranches implements OnInit {
   private readonly changeDetector=inject(ChangeDetectorRef);
   readonly canDelete=computed(()=>['admin','owner','accountant'].includes(this.auth.profile()?.role??''));
   readonly rows=signal<Branch[]>([]);
+  readonly branchQuery=signal('');
+  readonly matchingBranches=computed(()=>{
+    const query=this.branchQuery().trim().toLowerCase();
+    return this.rows().filter(branch=>[branch.name_en,branch.name_ar,branch.id].some(value=>value.toLowerCase().includes(query)));
+  });
   readonly loading=signal(false);
   readonly loadError=signal('');
   readonly message=signal('');

@@ -2,6 +2,7 @@ import { Component, inject, signal, computed } from '@angular/core';
 import { NgTemplateOutlet } from '@angular/common';
 import { RouterLink } from '@angular/router';
 import { FormsModule } from '@angular/forms';
+import { MatAutocompleteModule } from '@angular/material/autocomplete';
 import { firstValueFrom, timeout } from 'rxjs';
 import { I18n } from '../../core/i18n.service';
 import { Api } from '../../core/api.service';
@@ -23,11 +24,21 @@ interface CashMonthReport {
 }
 
 // The inventory-enabled register remains in pos.ts while suspended.
-@Component({ selector: 'app-pos', imports: [FormsModule, RouterLink, NgTemplateOutlet, CashSellReportPhoto], templateUrl: './simple-pos.html', styleUrls: ['./simple-pos.css', './simple-pos-cash.css'] })
+@Component({ selector: 'app-pos', imports: [FormsModule, MatAutocompleteModule, RouterLink, NgTemplateOutlet, CashSellReportPhoto], templateUrl: './simple-pos.html', styleUrls: ['./simple-pos.css', './simple-pos-cash.css'] })
 export class Pos {
   readonly i=inject(I18n);readonly api=inject(Api);readonly connection=inject(Connection);
   readonly customers=signal<Customer[]>([]);readonly availableBranches=signal<Branch[]>([]);readonly products=signal<Product[]>([]);
   readonly branchesLoading=signal(false);readonly branchesLoaded=signal(false);readonly branchError=signal('');
+  readonly branchQuery=signal('');
+  readonly matchingBranches=computed(()=>{
+    const query=this.branchQuery().trim().toLowerCase();
+    return this.availableBranches().filter(branch=>[branch.name_en,branch.name_ar,branch.id].some(value=>value.toLowerCase().includes(query)));
+  });
+  readonly branchDisplay=(id:string)=>{
+    if(id===this.manualBranchOption)return this.i.text('Add branch manually','إضافة فرع يدوياً');
+    const branch=this.availableBranches().find(branch=>branch.id===id);
+    return branch?`${this.i.name(branch)} · ${branch.id}`:'';
+  };
   readonly manualBranchOption='@manual';
   readonly addingBranch=signal(false);
   readonly savingBranch=signal(false);
@@ -98,7 +109,7 @@ export class Pos {
     if(this.locked())return;
     const customerId=this.customer,request=++this.branchRequest;
     this.cancelManualBranch();
-    this.branchId='';this.availableBranches.set([]);this.branchesLoaded.set(false);this.branchError.set('');this.branchesLoading.set(!!customerId);
+    this.branchQuery.set('');this.branchId='';this.availableBranches.set([]);this.branchesLoaded.set(false);this.branchError.set('');this.branchesLoading.set(!!customerId);
     if(!customerId)return;
     try{
       const branches=await firstValueFrom(this.api.get<Branch[]>(this.branchesPath(customerId)).pipe(timeout(20000)));

@@ -12,7 +12,7 @@ from .reporting import KUWAIT
 
 def edit_permissions(invoice, state):
     editable = (invoice.get("schema_version") == 2 and invoice.get("inventory_tracked") is False
-                and invoice.get("channel_id") == pos_catalogue.CHANNEL_ID and bool(invoice.get("customer_id"))
+                and invoice.get("channel_id") == pos_catalogue.CHANNEL_ID and (bool(invoice.get("customer_id")) or invoice.get("cash_sell") is True)
                 and invoice.get("status", "active") == "active" and not state.get("cancelled"))
     pricing = (editable and invoice.get("payment_method") == "on_account"
                and all(line.get("qty_milli", 0) % 1000 == 0 for line in invoice.get("lines", []))
@@ -104,6 +104,8 @@ def edit_invoice(invoice_id):
         revision = invoice.get("revision", 0)
         if revision != body.expected_revision:
             raise HTTPException(409, "This invoice has changed. Reload it before editing again.")
+        if invoice.get("cash_sell") and (body.branch_id or body.pricing):
+            raise HTTPException(422, "Cash Sell invoices cannot use company branches or product pricing")
         changes = {**_branch_fields(work, invoice, body.branch_id),
                    **_date_fields(work, invoice_id, invoice, state, body.invoice_date), "po_number": body.po_number or None,
                    "external_ref": body.external_ref or None}
@@ -111,6 +113,24 @@ def edit_invoice(invoice_id):
             if not permissions["pricing_editable"]:
                 raise HTTPException(409, "Products and discounts can only be edited on unpaid invoices without returns or payment corrections")
             changes.update(_pricing_fields(work, invoice, body.pricing))
+        if body.cash_details is not None:
+            if not invoice.get("cash_sell") or state.get("returned") or state.get("refund_fils") or state.get("payment_correction"):
+                raise HTTPException(409, "Cash Sell details cannot be edited on this invoice")
+            details = body.cash_details
+            if details.photo_file_id is not None:
+                raise HTTPException(422, "Photo changes are not supported by this editor")
+            lines = [{
+                "product_id": f"cash-sell-description-{index + 1}" if index else "cash-sell-description",
+                "name_en": item.description, "name_ar": "", "barcode": "", "unit": "piece", "qty_milli": 1000,
+                "unit_price_fils": item.amount_fils, "gross_fils": item.amount_fils, "total_fils": item.amount_fils,
+                "discount_fils": 0, "cost_fils": 0,
+            } for index, item in enumerate(details.items)]
+            total = sum(item.amount_fils for item in details.items)
+            changes.update(lines=lines, subtotal_fils=total, total_fils=total,
+                           customer_name_en=details.customer_name or "Cash Sell",
+                           customer_name_ar=details.customer_name or "Cash Sell",
+                           customer_contact_number=details.customer_contact_number,
+                           customer_address=details.customer_address)
         before = {field: invoice.get(field) for field in changes}
         if before == changes:
             raise HTTPException(422, "Change at least one invoice field before saving")
@@ -130,7 +150,7 @@ def edit_invoice(invoice_id):
 
         if "lines" in changes:
             delta = changes["total_fils"] - invoice["total_fils"]
-            if delta:
+            if delta and not invoice.get("cash_sell"):
                 ledger.account(work, invoice["customer_id"], delta)
             subcollection = f"invoices/{invoice_id}/lines"
             for index, line in enumerate(changes["lines"]):

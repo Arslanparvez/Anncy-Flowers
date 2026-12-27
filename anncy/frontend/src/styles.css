@@ -2,3 +2,35 @@
 @import './base.css';
 @import './workspace-ui.css';
 @import './invoice-brand.css';
+
+/* Autocomplete is rendered in the global overlay, outside the POS component. */
+.mat-mdc-autocomplete-panel.branch-search-panel {
+  background: #fff;
+  color: #203c3f;
+  border: 1px solid #d8e3df;
+  border-radius: 10px;
+  margin-top: 6px;
+  padding: 6px;
+  max-height: 320px;
+  box-shadow: 0 10px 28px rgb(24 53 43 / 16%);
+  scrollbar-width: thin;
+  scrollbar-color: #baccc2 #fff;
+}
+.branch-search-panel .mat-mdc-option {
+  min-height: 60px;
+  padding: 10px 12px;
+  border-radius: 6px;
+  color: #203c3f;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.branch-search-panel .mat-mdc-option:hover,
+.branch-search-panel .mat-mdc-option.mat-mdc-option-active,
+.branch-search-panel .mat-mdc-option.mdc-list-item--selected {
+  background: #edf5ef;
+}
+.branch-search-panel .mdc-list-item__primary-text { width: 100%; }
+.branch-search-panel .branch-option-name { display: block; font-weight: 600; overflow-wrap: anywhere; }
+.branch-search-panel .branch-option-code { display: block; margin-top: 3px; color: #71857c; font-size: 11px; overflow-wrap: anywhere; }
+.branch-search-panel .branch-option-add { border-top: 1px solid #e5ece8; margin-top: 4px; color: #3d7055; font-weight: 600; }

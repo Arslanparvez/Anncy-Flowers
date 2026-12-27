@@ -1,6 +1,6 @@
 <section class="report-panel invoice-editor no-print" aria-labelledby="invoice-edit-title">
   <h2 id="invoice-edit-title">{{ i.text('Edit invoice', 'تعديل الفاتورة') }} <bdi>{{ invoice().number }}</bdi></h2>
-  @if (!invoice().pricing_editable) {
+  @if (!invoice().cash_sell && !invoice().pricing_editable) {
     <p class="muted">{{ i.text('You can update the date, branch and references. Product and discount edits are available for unpaid invoices without returns or payment corrections.', 'يمكنك تعديل التاريخ والفرع والمراجع. يتاح تعديل المنتجات والخصومات للفواتير غير المدفوعة التي لا تتضمن مرتجعات أو تصحيحات دفع.') }}</p>
   }
   @if (error()) { <p class="report-error" role="alert">{{ error() }}</p> }
@@ -16,6 +16,7 @@
         <label>{{ i.text('Invoice date', 'تاريخ الفاتورة') }}
           <input type="date" name="edit-invoice-date" [(ngModel)]="invoiceDate" [max]="today" required>
         </label>
+        @if(!invoice().cash_sell){
         <label>{{ i.text('Branch', 'الفرع') }}
           <select name="edit-branch" [(ngModel)]="branchId" [disabled]="loading()">
             <option value="">{{ i.text('No branch', 'بدون فرع') }}</option>
@@ -29,7 +30,23 @@
         </label>
         <label>{{ i.text('P.O. number', 'رقم أمر الشراء') }}<input name="edit-po" [(ngModel)]="poNumber" maxlength="100"></label>
         <label>{{ i.text('Order reference', 'مرجع الطلب') }}<input name="edit-order-reference" [(ngModel)]="externalRef" maxlength="120"></label>
+        }
       </div>
+      @if(invoice().cash_sell){
+        <div class="edit-fields">
+          <label>Customer name<input name="cash-name" [(ngModel)]="cashName" maxlength="120"></label>
+          <label>Contact number<input name="cash-contact" [(ngModel)]="cashContact" maxlength="40"></label>
+          <label>Address<textarea name="cash-address" [(ngModel)]="cashAddress" maxlength="500"></textarea></label>
+        </div>
+        @for(line of cashLines;track $index;let index=$index){
+          <div class="edit-product">
+            <label>Description<textarea [name]="'cash-description-'+index" [(ngModel)]="line.description" maxlength="500" dir="auto" required></textarea></label>
+            <label>Amount (KWD)<input [name]="'cash-amount-'+index" [(ngModel)]="line.amount" inputmode="decimal" required></label>
+            <button type="button" class="ghost" [disabled]="cashLines.length<=1" (click)="cashLines.splice(index,1)">Remove</button>
+          </div>
+        }
+        <button type="button" class="ghost" [disabled]="cashLines.length>=40" (click)="cashLines.push({description:'',amount:''})">Add item</button>
+      }
       @if (invoice().pricing_editable) {
         <h3>{{ i.text('Products', 'المنتجات') }}</h3>
         @for (line of lines; track line.product.id; let index = $index) {
@@ -71,9 +88,9 @@
       </label>
     </fieldset>
     <div class="edit-actions">
-      <strong>{{ i.text('Invoice total', 'إجمالي الفاتورة') }} <bdi>{{ i.amount(preview?.expected_total_fils ?? invoice().total_fils) }}</bdi></strong>
+      <strong>{{ i.text('Invoice total', 'إجمالي الفاتورة') }} <bdi>{{ i.amount(invoice().cash_sell ? cashTotal() : (preview?.expected_total_fils ?? invoice().total_fils)) }}</bdi></strong>
       <button type="button" class="ghost" [disabled]="saving() || !!pending" (click)="closed.emit()">{{ i.text('Close editor', 'إغلاق التعديل') }}</button>
-      <button type="submit" class="primary" [disabled]="saving() || (!pending && (editForm.invalid || reason.trim().length < 3 || (invoice().pricing_editable && !preview) || !hasChanges(preview)))">
+      <button type="submit" class="primary" [disabled]="saving() || (!pending && ((invoice().cash_sell && !cashDetails()) || editForm.invalid || reason.trim().length < 3 || (invoice().pricing_editable && !preview) || !hasChanges(preview)))">
         {{ saving() ? i.text('Saving…', 'جار الحفظ…') : pending ? i.text('Retry save', 'إعادة محاولة الحفظ') : i.text('Save changes', 'حفظ التغييرات') }}
       </button>
     </div>

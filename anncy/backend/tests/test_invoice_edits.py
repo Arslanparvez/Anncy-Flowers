@@ -46,6 +46,27 @@ def edit(ident, key="invoice-edit-test", **changes):
     return ledger.execute(f"invoice.edit:{ident}", d.InvoiceEdit(**edit_body(**changes)), ACTOR, key, edit_invoice(ident))
 
 
+def test_cash_sell_edit_updates_lines_without_customer_balance(db):
+    issued = ledger.execute("invoice.cash", d.CashSellItems(items=[
+        {"description": "Original", "amount_fils": 1000}]), ACTOR, "cash-edit-create", ledger.cash_sell)
+    ident = issued["id"]
+    changes = dict(branch_id=None, po_number=None, external_ref=None, cash_details={
+        "items": [{"description": "Updated", "amount_fils": 2500}],
+        "customer_name": "Customer", "customer_address": "Address"})
+    result = edit(ident, **changes)
+    assert edit(ident, **changes) == result
+    invoice = db.data[f"invoices/{ident}"]
+    assert invoice["total_fils"] == 2500
+    assert invoice["lines"][0]["name_en"] == "Updated"
+    assert invoice["customer_name_en"] == "Customer"
+    assert invoice["number"] == issued["number"]
+    assert db.data[f"invoices/{ident}/lines/000"]["total_fils"] == 2500
+    assert not any(path.startswith("customer_accounts/") for path in db.data)
+    with pytest.raises(HTTPException) as error:
+        edit(ident, key="cash-edit-stale", **changes)
+    assert error.value.status_code == 409
+
+
 def test_edit_updates_the_existing_invoice_and_reconciles_balance(db):
     issued = sale()
     ident = issued["id"]

@@ -32,6 +32,10 @@ interface Invoice {
   total_fils: number;
   revision?: number;
   pricing_editable: boolean;
+  cash_sell?: boolean;
+  customer_name_en?: string;
+  customer_contact_number?: string;
+  customer_address?: string;
 }
 interface DraftLine { product: Product; quantity: number | null }
 interface Pricing {
@@ -48,6 +52,7 @@ interface EditBody {
   po_number: string | null;
   external_ref: string | null;
   pricing: Pricing | null;
+  cash_details?: {items:{description:string;amount_fils:number}[];customer_name:string|null;customer_contact_number:string|null;customer_address:string|null};
   reason: string;
 }
 
@@ -72,6 +77,8 @@ export class InvoiceEditor implements OnInit {
   readonly today = businessDate();
   pending: { key: string; body: EditBody } | null = null;
   lines: DraftLine[] = [];
+  cashLines: {description:string;amount:string}[] = [];
+  cashName=''; cashContact=''; cashAddress='';
   productId = '';
   invoiceDate = '';
   private initialDate = '';
@@ -96,7 +103,12 @@ export class InvoiceEditor implements OnInit {
       product: { id: line.product_id, name_en: line.name_en, name_ar: line.name_ar, sale_price_fils: line.unit_price_fils },
       quantity: line.qty_milli / 1000,
     }));
-    void this.loadOptions();
+    if(invoice.cash_sell){
+      this.cashLines=invoice.lines.map(line=>({description:line.name_en,amount:fils(line.unit_price_fils)}));
+      this.cashName=invoice.customer_name_en??'';
+      this.cashContact=invoice.customer_contact_number??'';
+      this.cashAddress=invoice.customer_address??'';
+    }else void this.loadOptions();
   }
 
   async loadOptions() {
@@ -164,9 +176,17 @@ export class InvoiceEditor implements OnInit {
         || item.qty_milli !== invoice.lines[index].qty_milli);
   }
 
+  cashDetails(){
+    try{
+      const items=this.cashLines.map(line=>({description:line.description.trim(),amount_fils:scaled(line.amount)}));
+      if(!items.length||items.length>40||items.some(line=>!line.description||line.amount_fils<=0)||items.reduce((sum,line)=>sum+line.amount_fils,0)>1_000_000_000)return null;
+      return {items,customer_name:this.cashName.trim()||null,customer_contact_number:this.cashContact.trim()||null,customer_address:this.cashAddress.trim()||null};
+    }catch{return null;}
+  }
+  cashTotal(){return this.cashDetails()?.items.reduce((sum,line)=>sum+line.amount_fils,0)??0;}
   hasChanges(pricing: Pricing | null) {
     const invoice = this.invoice();
-    return this.branchId !== (invoice.branch_id ?? '') || this.poNumber.trim() !== (invoice.po_number ?? '')
+    return (invoice.cash_sell && !!this.cashDetails()) || this.branchId !== (invoice.branch_id ?? '') || this.poNumber.trim() !== (invoice.po_number ?? '')
       || this.externalRef.trim() !== (invoice.external_ref ?? '') || this.invoiceDate !== this.initialDate
       || !!(pricing && this.pricingChanged(pricing));
   }
@@ -176,11 +196,12 @@ export class InvoiceEditor implements OnInit {
     const invoice = this.invoice();
     const pricing = invoice.pricing_editable ? this.pricing() : null;
     if (!this.pending) {
-      if (!this.invoiceDate || (invoice.pricing_editable && !pricing) || !this.hasChanges(pricing) || this.reason.trim().length < 3) return;
+      if ((invoice.cash_sell&&!this.cashDetails()) || !this.invoiceDate || (invoice.pricing_editable && !pricing) || !this.hasChanges(pricing) || this.reason.trim().length < 3) return;
       this.pending = { key: crypto.randomUUID(), body: {
         expected_revision: invoice.revision ?? 0, branch_id: this.branchId || null,
         invoice_date: this.invoiceDate === this.initialDate ? undefined : this.invoiceDate,
         po_number: this.poNumber.trim() || null, external_ref: this.externalRef.trim() || null,
+        ...(invoice.cash_sell?{cash_details:this.cashDetails()!}:{}),
         pricing: pricing && this.pricingChanged(pricing) ? pricing : null, reason: this.reason.trim(),
       } };
     }

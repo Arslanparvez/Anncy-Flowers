@@ -110,6 +110,7 @@ class InvoiceEdit(Input):
     po_number: str | None = Field(max_length=100)
     external_ref: str | None = Field(max_length=120)
     pricing: InvoicePricing | None = None
+    cash_details: CashSellItems | None = None
     reason: str = Field(min_length=3, max_length=500)
 
 

@@ -110,12 +110,24 @@
   @if(customer){
     <label class="branch-field">
       <span>{{i.text('Branch','الفرع')}} @if(availableBranches().length){<small>{{i.text('Required','مطلوب')}}</small>}</span>
-      <select name="branch" [disabled]="locked()||loading()||branchesLoading()||!branchesLoaded()" [required]="availableBranches().length>0"
-        [ngModel]="addingBranch()?manualBranchOption:branchId" (ngModelChange)="selectBranch($event)">
-        <option value="">{{branchesLoading()?i.text('Loading branches…','جار تحميل الفروع…'):branchesLoaded()&&!availableBranches().length?i.text('No branch','بدون فرع'):i.text('Select a branch','اختر الفرع')}}</option>
-        @for(branch of availableBranches();track branch.id){<option [value]="branch.id">{{i.name(branch)}}</option>}
-        @if(branchesLoaded()){<option [value]="manualBranchOption">{{i.text('Add branch manually','إضافة فرع يدوياً')}}</option>}
-      </select>
+      <input name="branch" type="text" dir="auto" autocomplete="off"
+        [disabled]="locked()||loading()||branchesLoading()||!branchesLoaded()"
+        [placeholder]="branchesLoading()?i.text('Loading branches…','جار تحميل الفروع…'):i.text('Search by name or code','ابحث بالاسم أو الرمز')"
+        [ngModel]="addingBranch()?manualBranchOption:branchId"
+        (ngModelChange)="selectBranch($event || '')"
+        (input)="branchQuery.set($any($event.target).value)"
+        (focus)="branchQuery.set('')"
+        [matAutocomplete]="branchDropdown">
+      <mat-autocomplete class="branch-search-panel" #branchDropdown="matAutocomplete" [displayWith]="branchDisplay" [requireSelection]="true"
+        (optionSelected)="selectBranch($event.option.value)">
+        @for(branch of matchingBranches();track branch.id){
+          <mat-option [value]="branch.id"><span class="branch-option-name">{{i.name(branch)}}</span><span class="branch-option-code">{{branch.id}}</span></mat-option>
+        }
+        @if(!matchingBranches().length){
+          <mat-option disabled>{{i.text('No matching branches','لا توجد فروع مطابقة')}}</mat-option>
+        }
+        <mat-option class="branch-option-add" [value]="manualBranchOption">＋ {{i.text('Add branch manually','إضافة فرع يدوياً')}}</mat-option>
+      </mat-autocomplete>
     </label>
     @if(addingBranch()){
       <form class="scope-bar pos-branch-entry" (ngSubmit)="saveManualBranch()">

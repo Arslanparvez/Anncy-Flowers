@@ -20,11 +20,15 @@
     </form>
   }
   @if(loading()){<p class="muted" role="status">{{i.text('Loading branches…','جار تحميل الفروع…')}}</p>}
+  <label>{{i.text('Search branches by name or code','???? ?? ?????? ?????? ?? ?????')}}
+    <input type="search" name="company-branch-search" dir="auto" [ngModel]="branchQuery()" (ngModelChange)="branchQuery.set($event)">
+  </label>
+  @if(rows().length&&!matchingBranches().length){<p class="muted" role="status">{{i.text('No matching branches','?? ???? ???? ??????')}}</p>}
   @if(rows().length){
     <ul class="branch-list">
-      @for(branch of rows();track branch.id){
+      @for(branch of matchingBranches();track branch.id){
         <li>
-          <div><bdi>{{i.name(branch)}}</bdi>@if(branch.name_ar&&branch.name_ar!==branch.name_en){<small class="block muted" dir="auto">{{i.lang()==='ar'?branch.name_en:branch.name_ar}}</small>}</div>
+          <div><bdi>{{i.name(branch)}}</bdi><small class="block muted">{{branch.id}}</small>@if(branch.name_ar&&branch.name_ar!==branch.name_en){<small class="block muted" dir="auto">{{i.lang()==='ar'?branch.name_en:branch.name_ar}}</small>}</div>
           <div class="branch-actions">
             <button type="button" class="ghost" [disabled]="parentBusy()||locked()||loading()||!!draft()" [attr.aria-label]="i.text('Edit branch ','تعديل الفرع ')+i.name(branch)" (click)="startDraft(branch)">{{i.text('Edit','تعديل')}}</button>
             @if(canDelete()){
@@ -42,7 +46,7 @@
 <dialog #branchDelete class="invoice-confirmation" aria-labelledby="branch-delete-title" (cancel)="locked()&&$event.preventDefault()" (close)="!branchDelete.open&&deleteTarget.set(null)">
   @if(deleteTarget();as branch){
     <h2 id="branch-delete-title">{{i.text('Delete branch?','حذف الفرع؟')}}</h2>
-    <p><bdi>{{i.name(branch)}}</bdi></p>
+    <p><bdi>{{i.name(branch)}}</bdi><small class="block muted">{{branch.id}}</small></p>
     <p>{{i.text('This branch will be removed from the branch list.','سيُزال هذا الفرع من قائمة الفروع.')}}</p>
     @if(error()){<div class="report-error" role="alert">{{error()}}</div>}
     <div class="invoice-confirmation-actions">

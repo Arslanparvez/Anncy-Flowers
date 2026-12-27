@@ -64,8 +64,8 @@ interface InvoiceConfirmation {
       <div><small>{{i.text('Invoice status','حالة الفاتورة')}}</small><span class="invoice-status" [class.is-cancelled]="inv.status==='cancelled'"><span aria-hidden="true"></span>{{inv.status==='cancelled'?i.text('Cancelled','ملغاة'):i.text('Issued','صادرة')}}</span></div>
     </div>
     @if(inv.cash_sell){
-      <div class="table-scroll"><table class="invoice-line-table"><thead><tr><th>{{i.text('Description','الوصف')}}</th><th>{{i.text('Amount','المبلغ')}}</th></tr></thead><tbody>
-        @for(line of inv.lines;track line.product_id){<tr><td dir="auto" style="overflow-wrap:anywhere">{{i.name(line)}}</td><td><bdi>{{i.amount(line.total_fils)}}</bdi></td></tr>}
+      <div class="table-scroll"><table class="invoice-line-table cash-invoice-lines"><colgroup><col><col class="cash-amount-column"></colgroup><thead><tr><th>{{i.text('Description','الوصف')}}</th><th>{{i.text('Amount','المبلغ')}}</th></tr></thead><tbody>
+        @for(line of inv.lines;track line.product_id){<tr><td><div class="cash-line-description" dir="auto">{{i.name(line)}}</div></td><td><bdi>{{i.amount(line.total_fils)}}</bdi></td></tr>}
       </tbody></table></div>
       @if(cashPhotoUrl();as url){
         <img [src]="url" [alt]="i.text('Product photo','صورة المنتج')" style="display:block;max-width:min(160px,100%);max-height:128px;margin-block-start:12px;break-inside:avoid" (load)="finishCashPhoto(url,true)" (error)="finishCashPhoto(url,false)">
